@@ -1,5 +1,8 @@
 /* ow-core tests: run on their own, with nothing from any game. SPDX-License-Identifier: MIT */
 #include "ow.h"
+#include "ow_fxmath.h"
+#include "kit/ow_powercut.h"
+#include <unistd.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -152,6 +155,152 @@ static void test_replay(void)
     CHECK(!ow_rec_start(&r, RPATH, OW_FRAME_MAX + 1, hdr, 5), "frame size limit");
 }
 
+static void test_fxmath(void)
+{
+    uint64_t v;
+    CHECK(fx_abs(-5) == 5 && fx_min(3, -2) == -2 && fx_max(3, -2) == 3, "abs min max");
+    CHECK(fx_clamp(9, 0, 4) == 4 && fx_clamp(-9, 0, 4) == 0 && fx_clamp(2, 0, 4) == 2, "clamp");
+    for (v = 0; v < 5000; v++) {
+        uint64_t r = fx_isqrt64(v);
+        CHECK(r * r <= v && (r + 1) * (r + 1) > v, "isqrt small");
+    }
+    CHECK(fx_isqrt64(0xFFFFFFFFFFFFFFFFull) == 0xFFFFFFFFu, "isqrt top");
+    CHECK(fx_isqrt64((uint64_t)FXI(3) * FXI(3) + (uint64_t)FXI(4) * FXI(4)) == (uint32_t)FXI(5), "3 4 5");
+}
+
+static void test_rng_hash(void)
+{
+    uint32_t s = 0x5EED, i, n;
+    uint8_t b[4];
+    CHECK(ow_rng_next(&s) == 46434 && ow_rng_next(&s) == 47383 && ow_rng_next(&s) == 50870, "lcg matches Voxel-X");
+    for (i = 0; i < 2000; i++) CHECK((n = ow_rng_below(&s, 6)) < 6, "below");
+    CHECK(ow_hash32(0, 0, 0) == 0, "hash of zeros");
+    CHECK(ow_hash32(0x123456789ABCDEFull, 7, (uint32_t)-3) == 0x2AF00A16u, "hash matches Voxel-X whash");
+    CHECK(ow_hash32(42, 1000, 2000) == 0xE2F9E00Eu, "hash matches Voxel-X whash 2");
+    for (i = 0, n = 0x9E3779B9u; i < 300; i++, n = n * 2654435761u + 1) {
+        ow_w32(b, n);
+        CHECK(ow_crc32_u32(0x1234u + i, n) == ow_crc32(0x1234u + i, b, 4), "crc32_u32 = crc32 of 4 bytes");
+    }
+}
+
+static void test_pad(void)
+{
+    static const OwPadMap MAP[] = { { OW_PAD_A, 1 }, { OW_PAD_SU | OW_PAD_UP, 2 }, { OW_PAD_RT, 4 } };
+    OwPad p;
+    uint32_t b, held = 0, pressed = 0;
+    int32_t carry = 0;
+    int i, sum = 0;
+    memset(&p, 0, sizeof(p));
+    CHECK(ow_pad_bits(&p, 0) == 0, "no pad, no bits");
+    p.on = 1; p.buttons = OW_PAD_A; p.ly = 12000; p.rt = 30;
+    b = ow_pad_bits(&p, 0);
+    CHECK(b == OW_PAD_A, "under the start points");
+    p.ly = 13001; p.rt = 41;
+    b = ow_pad_bits(&p, b);
+    CHECK((b & OW_PAD_SU) && (b & OW_PAD_RT), "past the start points");
+    p.ly = 9500; p.rt = 25;
+    b = ow_pad_bits(&p, b);
+    CHECK((b & OW_PAD_SU) && (b & OW_PAD_RT), "held between stop and start");
+    p.ly = 8000; p.rt = 10;
+    b = ow_pad_bits(&p, b);
+    CHECK(!(b & OW_PAD_SU) && !(b & OW_PAD_RT), "back under the stop points");
+    p.lx = -20000; p.ly = -20000;
+    b = ow_pad_bits(&p, 0);
+    CHECK((b & OW_PAD_SL) && (b & OW_PAD_SD) && !(b & OW_PAD_SR), "left and down");
+    ow_pad_map(MAP, 3, OW_PAD_A | OW_PAD_UP, OW_PAD_A, &held, &pressed);
+    CHECK(held == 3 && pressed == 2, "map held and pressed");
+    CHECK(ow_stick_curve(7000, 7000) == 0 && ow_stick_curve(7001, 7000) == 0, "dead zone");
+    CHECK(ow_stick_curve(20000, 7000) == 388 && ow_stick_curve(-20000, 7000) == -388, "curve matches Voxel-X");
+    CHECK(ow_stick_curve(32767, 7000) == 1024 && ow_stick_curve(-32768, 7000) == -1024, "full push");
+    for (i = 0; i < 1000; i++) sum += ow_look_carry(&carry, 300);
+    CHECK(sum == 300000 / 1024 && carry == 300000 - sum * 1024, "look keeps the remainder");
+}
+
+#define KV_DIR "build/t_kv"
+#define KV_PATH KV_DIR "/settings.txt"
+static OwKv kv_mem;
+static uint32_t kv_write(void *u) { (void)u; return (uint32_t)ow_kv_save(&kv_mem, KV_PATH); }
+static uint32_t kv_state(void *u)
+{
+    static OwKv k;
+    (void)u;
+    if (!ow_kv_load(&k, KV_PATH)) return 0;
+    return (uint32_t)ow_kv_int(&k, "look", 0, 0, 1000) * 7919u + (uint32_t)k.n;
+}
+
+static void test_kv(void)
+{
+    static OwKv a, b;
+    FILE *f;
+    int old_n, new_n;
+    uint32_t before;
+    mkdir("build", 0777);
+    mkdir(KV_DIR, 0777);
+    remove(KV_PATH);
+    ow_kv_clear(&a);
+    CHECK(!ow_kv_load(&b, KV_PATH) && b.n == 0, "no file");
+    CHECK(ow_kv_int(&b, "look", 3, 1, 5) == 3 && ow_kv_bool(&b, "fps", 1) == 1, "defaults");
+    f = fopen(KV_PATH, "w");
+    fputs("look=9\nfps=0\nview=6\r\nmystery=keep me\nach=1fF\nbroken line\n=x\nneg=-4\nhalf=5x\n", f);
+    fclose(f);
+    CHECK(ow_kv_load(&a, KV_PATH), "loads");
+    CHECK(ow_kv_int(&a, "look", 3, 1, 5) == 3, "out of range falls back");
+    CHECK(ow_kv_int(&a, "view", 0, 4, 10) == 6, "crlf line");
+    CHECK(ow_kv_int(&a, "neg", 0, -10, 10) == -4 && ow_kv_int(&a, "half", 7, 0, 10) == 7, "strict numbers");
+    CHECK(ow_kv_bool(&a, "fps", 1) == 0 && ow_kv_hex(&a, "ach", 0, 0xFF) == 0xFF, "bool and hex");
+    CHECK(a.n == 7 && !ow_kv_get(&a, "broken line"), "bad lines skipped");
+    CHECK(ow_kv_set_int(&a, "look", 4) && ow_kv_set_hex(&a, "ach", 0xABCu), "set");
+    CHECK(!ow_kv_set(&a, "a=b", "1") && !ow_kv_set(&a, "k", "two\nlines"), "refuses = in a key and line breaks");
+    ow_kv_remove(&a, "neg");
+    CHECK(ow_kv_save(&a, KV_PATH) && ow_kv_load(&b, KV_PATH), "save and load");
+    CHECK(b.n == a.n && ow_kv_int(&b, "look", 0, 1, 5) == 4 && !strcmp(ow_kv_get(&b, "mystery"), "keep me"),
+          "unknown keys survive a save");
+    CHECK(ow_kv_hex(&b, "ach", 0, 0xFFFFFFFFu) == 0xABCu && !ow_kv_get(&b, "neg"), "hex and remove");
+    /* a cut at any byte leaves the old file or the new one */
+    kv_mem = a;
+    before = kv_state(NULL);
+    ow_kv_set_int(&kv_mem, "look", 2);
+    ow_kv_set(&kv_mem, "added", "a new setting");
+    CHECK(ow_power_cuts(KV_DIR, kv_write, kv_state, NULL, before, 2u * 7919u + (uint32_t)kv_mem.n, &old_n, &new_n),
+          "settings power cuts");
+    CHECK(old_n > 20 && new_n >= 1, "cuts landed on both sides");
+    printf("settings power cuts: %d old, %d new\n", old_n, new_n);
+    {   /* a cut between Windows' remove and rename: only the .tmp is there */
+        rename(KV_PATH, KV_PATH ".tmp");
+        CHECK(ow_kv_load(&b, KV_PATH) && ow_kv_int(&b, "look", 0, 1, 5) == 4, "falls back to the .tmp");
+        remove(KV_PATH ".tmp");
+    }
+    remove(KV_PATH);
+    rmdir(KV_DIR);
+}
+
+static void test_tick(void)
+{
+    OwTick t;
+    OwBudget bg;
+    int steps = 0, i, ran;
+    ow_tick_init(&t, 50, 250);
+    ow_tick_add(&t, 120);
+    while (ow_tick_due(&t)) steps++;
+    CHECK(steps == 2 && t.acc == 20, "two steps, 20 ms left");
+    ow_tick_add(&t, 5000);
+    for (steps = 0; ow_tick_due(&t); steps++) {}
+    CHECK(steps == 5, "a long stall is capped");
+    ow_tick_add(&t, 200);
+    CHECK(ow_tick_due(&t), "due");
+    ow_tick_hold(&t);
+    CHECK(t.acc == 50, "a held step keeps one waiting");
+    for (i = 0; i < 10; i++) { ow_tick_add(&t, 100); if (ow_tick_due(&t)) ow_tick_hold(&t); }
+    CHECK(t.acc == 50, "never piles up while held");
+    CHECK(ow_tick_blend(&t) == 4096, "blend");
+    ow_budget_start(&bg, 100);
+    CHECK(ow_budget_take(&bg, 500), "the first job always runs");
+    CHECK(!ow_budget_take(&bg, 1), "then the budget is spent");
+    ow_budget_start(&bg, 100);
+    for (ran = 0; ow_budget_take(&bg, 30); ran++) {}
+    CHECK(ran == 3 && ow_budget_left(&bg) == 10, "spends units");
+}
+
 int main(void)
 {
     printf("ow-core %s\n", OW_CORE_VERSION);
@@ -160,6 +309,11 @@ int main(void)
     test_arena();
     test_log();
     test_replay();
+    test_fxmath();
+    test_rng_hash();
+    test_pad();
+    test_kv();
+    test_tick();
     remove(PATH);
     remove(RPATH);
     if (fails) { printf("%d ow-core checks failed\n", fails); return 1; }

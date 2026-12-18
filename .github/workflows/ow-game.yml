@@ -1,0 +1,84 @@
+# The X line's shared game build, called from a game's own workflow so every game checks the same way:
+#
+#   jobs:
+#     build:
+#       uses: masonostie-oss/Studio-X/.github/workflows/ow-game.yml@main
+#       with:
+#         name: voxel-x
+#         checks: |
+#           self-check hash: 9D79E90B
+#           sim digest: 8C161A52
+#
+# Runs `make test` and requires each line of checks to appear in its output; runs ow-core's own tests;
+# builds `make windows` with MinGW and `make -f Makefile.ds` with BlocksDS. Binaries are kept as artifacts on
+# the run; nothing is published.
+name: ow-game
+on:
+  workflow_call:
+    inputs:
+      name:   {type: string, required: true,  description: "artifact name prefix, e.g. voxel-x"}
+      checks: {type: string, required: false, default: "", description: "lines that make test must print, one per line"}
+      windows: {type: boolean, required: false, default: true}
+      dsi:     {type: boolean, required: false, default: true}
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: make test
+        shell: bash
+        run: make test 2>&1 | tee tests.log; exit ${PIPESTATUS[0]}
+      - name: ow-core on its own
+        run: make -C ow-core
+      - name: check numbers
+        shell: bash
+        env: {CHECKS: "${{ inputs.checks }}"}
+        run: |
+          fail=0
+          while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            if grep -qF -- "$line" tests.log; then echo "ok: $line"; else echo "MISSING: $line"; fail=1; fi
+          done <<< "$CHECKS"
+          exit $fail
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "${{ inputs.name }}-log-tests", path: tests.log}
+
+  windows:
+    if: inputs.windows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y mingw-w64
+      - name: make windows
+        shell: bash
+        run: make windows 2>&1 | tee windows.log; exit ${PIPESTATUS[0]}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "${{ inputs.name }}-log-windows", path: windows.log}
+      - uses: actions/upload-artifact@v4
+        with: {name: "${{ inputs.name }}-windows", path: build/*.exe}
+
+  dsi:
+    if: inputs.dsi
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: make -f Makefile.ds (BlocksDS in Docker)
+        shell: bash
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work skylyrac/blocksds:slim-latest sh -c '
+            set -e
+            B=/opt/wonderful/thirdparty/blocksds/core
+            TC=/opt/wonderful/toolchain/gcc-arm-none-eabi/bin/arm-none-eabi-
+            A7=$(ls $B/sys/arm7/main_core/arm7_minimal.elf $B/sys/default_arm7/arm7.elf 2>/dev/null | head -n 1)
+            echo "arm7: $A7"
+            make -f Makefile.ds BLOCKSDS=$B PREFIX=$TC ARM7ELF=$A7
+          ' 2>&1 | tee dsi.log; exit ${PIPESTATUS[0]}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "${{ inputs.name }}-log-dsi", path: dsi.log}
+      - uses: actions/upload-artifact@v4
+        with: {name: "${{ inputs.name }}-dsi", path: build/*.nds}

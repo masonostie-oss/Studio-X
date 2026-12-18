@@ -1,4 +1,5 @@
-# Checks ow-core on every push: its own tests and float guard, then a compile of the Windows and DS layers.
+# Checks ow-core on every push: its own tests (core, menu kit, sound) and float guard, then the Windows and DS
+# layers: every core file and plat file compiled for each, and a small Windows program linked against them.
 # Nothing is published.
 name: ow-core
 on:
@@ -20,19 +21,42 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y mingw-w64
-      - name: compile plat/ow_win.c
-        run: x86_64-w64-mingw32-gcc -std=c99 -Wall -Wextra -O2 -Iow-core -c ow-core/plat/ow_win.c -o /tmp/ow_win.o
+      - name: compile ow-core and plat/ow_win*.c with MinGW
+        shell: bash
+        run: |
+          set -e
+          for f in ow-core/*.c ow-core/plat/ow_win*.c; do
+            x86_64-w64-mingw32-gcc -std=c99 -Wall -Wextra -Werror -O2 -Iow-core -c "$f" -o "/tmp/$(basename "$f" .c).o"
+          done
+      - name: link sound, controller and mixer into a Windows program
+        shell: bash
+        run: |
+          cat > /tmp/wlink.c <<'C'
+          #include <windows.h>
+          #include "ow.h"
+          #include "plat/ow_win_audio.h"
+          #include "plat/ow_win_pad.h"
+          static OwMix mix;
+          int main(void) { OwPad p; ow_mix_init(&mix, 22050); ow_win_pad_open(); ow_win_pad_read(&p, 16);
+            if (ow_win_audio_open(22050, ow_mix_fill, &mix)) { ow_win_audio_pump(); ow_win_audio_close(); } return p.on; }
+          C
+          cd ow-core
+          x86_64-w64-mingw32-gcc -std=c99 -Wall -Wextra -Werror -O2 -I. /tmp/wlink.c plat/ow_win_audio.c plat/ow_win_pad.c \
+            plat/ow_win.c ow_mix.c ow_synth.c ow_fx.c ow_crc.c -lwinmm -lopengl32 -lgdi32 -luser32 -lshell32 -o /tmp/wlink.exe
 
   ds-layer:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: compile plat/ow_nds.c (BlocksDS in Docker)
+      - name: compile ow-core and plat/ow_nds*.c (BlocksDS in Docker)
         run: |
           docker run --rm -v "$PWD:/work" -w /work skylyrac/blocksds:slim-latest sh -c '
             set -e
             B=/opt/wonderful/thirdparty/blocksds/core
             TC=/opt/wonderful/toolchain/gcc-arm-none-eabi/bin/arm-none-eabi-
-            ${TC}gcc -mthumb -mcpu=arm946e-s+nofp -O2 -std=gnu2x -Wall -Wextra -D__NDS__ -DARM9 \
-              -Iow-core -I$B/libs/libnds/include -c ow-core/plat/ow_nds.c -o /tmp/ow_nds.o
+            for f in ow-core/*.c ow-core/plat/ow_nds*.c; do
+              echo "$f"
+              ${TC}gcc -mthumb -mcpu=arm946e-s+nofp -O2 -std=gnu2x -Wall -Wextra -D__NDS__ -DARM9 \
+                -Iow-core -I$B/libs/libnds/include -c "$f" -o /tmp/$(basename "$f" .c).o
+            done
           '
