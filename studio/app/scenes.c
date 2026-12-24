@@ -152,6 +152,7 @@ int scene_go(Studio *s, const int pick[SX_CHOICES])
     if (s->home && s->game->stats->fatal) scene_home(s);
     if (s->home) { s->place_g = s->game; tape_open(&s->tape, NULL, s->host->us); }
     else if (!(s->place_g = s->host->open(s->which, 3, &why))) { studio_say(s, why); return 0; }
+    numbers_give(&s->nums, s->place_g);                   /* creatures put there are as they are now */
     memcpy(s->place_pick, keep, sizeof(keep));
     s->placing = 1;
     s->place_frame = 0;

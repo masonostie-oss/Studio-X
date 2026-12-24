@@ -255,7 +255,7 @@ static int self_check(void)
         RUN(30)
         in.clip = 1; RUN(1) in.clip = 0;
         if (GetFileAttributesA(st.saved) == INVALID_FILE_ATTRIBUTES) return 6;
-        for (round = TAB_SCENES; round < TAB_COUNT; round++) { st.tab = round; RUN(3) }
+        for (round = TAB_NUMBERS; round < TAB_COUNT; round++) { st.tab = round; RUN(3) }
         compare_leave(&st);
     }
     {                                             /* one whole stress test, on a copy, with a game open beside it */
@@ -281,6 +281,23 @@ static int self_check(void)
             if (!st.home || st.tab != TAB_PLAY) return 11;
         }
         st.tab = TAB_PLAY;
+        if (st.nums.tables) {                     /* every number once to its most and back, some kept, saved, and brought back */
+            int t, r, q, n, missing;
+            char file[128], path[160], which[32];
+            st.tab = TAB_NUMBERS;
+            for (t = 0; t < st.nums.tables; t++) for (r = 0; r < st.nums.t[t].rows; r++) for (q = 0; q < st.nums.cols[t]; q++)
+                if (numbers_has(&st.nums, t, r, q)) numbers_set(&st.nums, t, r, q, numbers_cell(&st.nums, t, r, q)->highest);
+            RUN(30)
+            if (st.nums.changed < 100 || st.game->stats->fatal) return 16;
+            numbers_reset(&st.nums);
+            for (n = 0; n < 5; n++) numbers_set(&st.nums, 0, n, 0, numbers_cell(&st.nums, 0, n, 0)->lowest);
+            RUN(30)
+            if (st.nums.changed != 5 || !tune_save(&st, " check") || !fs_list("numbers", 0, 0, file, sizeof(file))) return 17;
+            numbers_reset(&st.nums);
+            snprintf(path, sizeof(path), "numbers/%s", file);
+            if (numbers_read(&st.nums, path, &missing, which) != 5 || missing || st.nums.changed != 5) return 18;
+        }
+        st.tab = TAB_PLAY;
         if (!tape_can(st.game)) continue;
         RUN(60)
         in.replay = 1; RUN(1) in.replay = 0;
@@ -293,7 +310,7 @@ static int self_check(void)
             const char *why;
             const SxGame *g = open_slot(k, 1, &why);
             if (!g || !replay_read(&r, round ? dir : st.tape.r.dir)) return 14;
-            check_start(&c, g, CARD[1], &r);
+            check_start(&c, g, CARD[1], &r, NULL);
             while (!c.state) check_work(&c, micro, 1000000);
             i = c.state;
             check_free(&c);
@@ -302,6 +319,7 @@ static int self_check(void)
         }
     }
     if (!studio_open(&st, host.n - 1)) return 2;
+    numbers_reset(&st.nums);
     st.tab = TAB_COMPARE;
     RUN(90)
     place(&scale, &left, &topy);

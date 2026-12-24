@@ -1,14 +1,19 @@
 /* Scenes, replays and the bug button, with real game libraries and no window.
  *   test_play host-folder [pictures]          checks, with every .so in the folder; leaves pictures of the screens there
- *   test_play host-folder replay R [version]  plays R again (a replay's folder or a bug's .zip) on that version, else on every
- *                                             one here, and says what comes out another way. Ends 0 if all the same
+ *   test_play host-folder replay R [version [changes.txt]]
+ *                                             plays R again (a replay's folder or a bug's .zip) on that version, else on every
+ *                                             one here, and says what comes out another way, with those numbers changed
+ *                                             if there is a file of them ("-" for every version). Ends 0 if all the same
  *   test_play host-folder scenes [version]    opens every ready-made scene and says how it came out. Ends 0 if all are fine
  * SPDX-License-Identifier: MIT */
 #include "host.h"
 
 /* ---------------------------------------------------------------- as text, for a game's own thread */
-static int play_replay(const char *from, const char *version)
+static int play_replay(const char *from, const char *version, const char *changes)
 {
+    static Numbers mine;
+    char which[32];
+    int missing;
     static Replay r;
     static Check k;
     char dir[96] = REPLAY_DIR "/given", b[128];
@@ -23,7 +28,12 @@ static int play_replay(const char *from, const char *version)
     for (i = 0; i < host.n; i++) {
         if (strcmp(host.g[i].name, r.game) || (version && strcmp(host.g[i].version, version))) continue;
         if (!open_slot(i, 1, &why)) { printf("%s would not open: %s\n", host.g[i].version, why); return 2; }
-        check_start(&k, run[1], SD[1], &r);
+        if (changes) {                                    /* what a saved list of numbers does to it */
+            const SxGame *g = open_slot(i, 2, &why);
+            if (!g || !numbers_open(&mine, g) || numbers_read(&mine, changes, &missing, which) < 0) { printf("%s can't take those numbers\n", host.g[i].version); return 2; }
+            printf("\nwith %d changed numbers, %d not in this version", mine.changed, missing);
+        }
+        check_start(&k, run[1], SD[1], &r, changes ? &mine : NULL);
         while (!k.state) check_work(&k, micro, 1000000);
         check_line(&k, b, sizeof(b));
         printf("\n%s: %s\n", host.g[i].version, b);
@@ -33,6 +43,8 @@ static int play_replay(const char *from, const char *version)
         played++;
         check_free(&k);
         close_slot(1);
+        numbers_close(&mine);
+        close_slot(2);
     }
     if (!played) printf("no %s %s here\n", r.game, version ? version : "");
     return played ? bad : 2;
@@ -179,7 +191,9 @@ int main(int argc, char **argv)
     if (argc > 3 && !strcmp(argv[2], "replay")) {
         char *whole = realpath(argv[3], NULL);
         if (!whole) { printf("no %s\n", argv[3]); return 2; }
-        return setup(argv[1]) ? play_replay(whole, argc > 4 ? argv[4] : NULL) : 2;
+        last = argc > 5 ? realpath(argv[5], NULL) : NULL;
+        if (argc > 5 && !last) { printf("no %s\n", argv[5]); return 2; }
+        return setup(argv[1]) ? play_replay(whole, argc > 4 && strcmp(argv[4], "-") ? argv[4] : NULL, last) : 2;
     }
     if (argc > 2 && !strcmp(argv[2], "scenes")) return setup(argv[1]) ? all_scenes(argc > 3 ? argv[3] : NULL) : 2;
     shots = argc > 2 ? realpath(argv[2], NULL) : NULL;

@@ -30,6 +30,11 @@ pictures and clips of both screens, and a viewer for saved worlds that only read
 - **The bug button:** a line on what looked wrong, the picture, the world and at least your last minute, in one .zip that
   plays again when dropped on the window.
 
+Version 3 adds the **Numbers** tab: how the game plays as sliders beside it (speed, jump, gravity, hunger, damage), and its
+creatures, blocks, items and recipes as tables to sort, search and change, all while it runs. "Save your changes" writes a
+text file with each change in words and in the game's own values. Replays keep the numbers they were played with, and can be
+checked with yours to see what they do.
+
 **How it works:** each game is a library in the `games` folder, built from the game's own DSi front end
 (`plat/ds/main.c`) and core, unchanged. In place of libnds it is compiled against `studio/nds`, a small stand-in DSi: the
 3D hardware's matrices, culling, clipping and limits, texture memory by bank, screens, buttons, stylus, sound, timers and
@@ -41,12 +46,17 @@ pieces of about half a minute that each start from their own saved world. What i
 notice (`SxFact`), once a second, never a checksum of the game's insides. While a game plays, the last pieces are always
 kept for the bug button, which saves the game every half minute.
 
+**Numbers, inside:** a game that keeps its numbers in one list (Voxel X's `core/numbers.h`) has them as constants. Only the
+copy built for Studio-X makes them variables, so nothing ships in the game. The game's `game.c` gives them out as `SxTable`s:
+rows, columns, lowest, highest, unit. The app knows what is normal by reading them all when the game opens.
+
 **Build it:** `make -C studio windows LIBS="voxel-x=voxel_x:/path/to/Voxel-X ironfall=ironfall:/path/to/Unit-X"` (MinGW),
 and `test` in place of `windows` for the checks. List a game more than once, from different checkouts, to compare versions.
 `studio/build/test_studio studio/build/host - "Voxel X"` prints the stress test's numbers as text, without a window. `studio/build/test_play studio/build/host replay BUG.zip` plays
-a bug's file (or a replay's folder) on every version there and says what differs; `... scenes` checks every ready scene.
+a bug's file (or a replay's folder) on every version there and says what differs, and with `VERSION changes.txt` after it, what a saved list of numbers does to it; `... scenes` checks every ready scene.
+`studio/build/test_numbers studio/build/host list` prints every number there is.
 
 **Add a game:** a folder in `studio/games` with a `game.mk` (which files its DSi version is made of) and a `game.c` that
-fills in an `SxGameInfo`: its name, and as much as it has of its own meters, pictures, heavy scenes, saved worlds, replays
-and scenes to jump to. Tabs it has nothing for say so. Nothing in the app knows any one game. If the game uses a part of libnds that isn't in
+fills in an `SxGameInfo`: its name, and as much as it has of its own meters, pictures, heavy scenes, saved worlds, replays,
+scenes to jump to and numbers to change. Tabs it has nothing for say so. Nothing in the app knows any one game. If the game uses a part of libnds that isn't in
 `studio/nds` yet, the build names it.

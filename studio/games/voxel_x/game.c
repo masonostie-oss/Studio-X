@@ -1,6 +1,6 @@
 /* Voxel X in Studio-X: its name, its own meters, its pictures, its stress scenes, replays, scenes to jump to and its saved
  * worlds. The game itself is built from its repo unchanged; this file only reads, but for scenes and replays, which run on
- * a scratch copy, and the save a recording starts from, which is the game's own.
+ * a scratch copy, the save a recording starts from, which is the game's own, and the numbers the player changes, in memory only.
  * SPDX-License-Identifier: MIT */
 #include <dirent.h>
 #include <stdio.h>
@@ -225,13 +225,18 @@ static uint32_t name_sum(uint32_t h, const char *t)
     for (; t && *t; t++) h = (h ^ (uint8_t)*t) * 16777619u;
     return (h ^ '|') * 16777619u;
 }
-static uint32_t recipe_sum(int r)
+static uint32_t recipe_sum(int k)                 /* of the recipe as the game has it, before any of its numbers was changed */
 {
-    const Recipe *q = &RECIPES[r];
-    uint32_t h = name_sum(2166136261u, item_id_name(q->out)) + q->nout;
-    int i;
-    for (i = 0; i < RECIPE_IN; i++) if (q->n[i]) h = name_sum(h, item_id_name(q->in[i])) + q->n[i];
-    return h;
+    static uint32_t sum[512];
+    static int ready;
+    int i, r;
+    if (!ready++) for (r = 0; r < RECIPE_N && r < 512; r++) {
+        const Recipe *q = &RECIPES[r];
+        uint32_t h = name_sum(2166136261u, item_id_name(q->out)) + q->nout;
+        for (i = 0; i < RECIPE_IN; i++) if (q->n[i]) h = name_sum(h, item_id_name(q->in[i])) + q->n[i];
+        sum[r] = h;
+    }
+    return k < 512 ? sum[k] : 0;
 }
 static void put_step(uint8_t o[STEP], const SimIn *in)
 {
@@ -650,6 +655,165 @@ static int place_right(const int *pick, char *why, int n)
     return !bad;
 }
 
+/* ---------------------------------------------------------------- numbers to change while it runs
+ * core/numbers.h lists the single ones and the creatures (from after 1.2.5; lib.mk's NUMBERS_LIVE makes them variables, which
+ * live here). Blocks, items and recipes are the game's own tables */
+#define SPEED 20, 4096, 2, "blocks/s"
+#define SHARE 100, 4096, 0, "%"
+#define TICKS 1, 20, 2, "seconds"
+#define HEARTS 1, 2, 1, "hearts"
+#define PLAIN 1, 1, 0, ""
+#define ONE_IN 1, 1, 0, "to 1"
+#define TIRED 1, 1, 0, ""
+#ifdef GAME_NUMBERS
+#define N(name, value, lowest, highest, unit, group, what) int name = value;
+GAME_NUMBERS(N)
+#undef N
+#define N(name, value, lowest, highest, unit, group, what) { &name, #name, group, { what, lowest, highest, 1, unit } },
+static const struct { int *at; const char *id, *group; SxColumn q; } DIAL[] = { GAME_NUMBERS(N) };
+#undef N
+#define DIALS ((int)(sizeof(DIAL) / sizeof(DIAL[0])))
+static const char *dial_id(int r) { return DIAL[r].id; }
+static const char *dial_name(int r) { return DIAL[r].q.name; }
+static const char *dial_group(int r) { return DIAL[r].group; }
+static const SxColumn *dial_cell(int r, int c) { (void)c; return &DIAL[r].q; }
+static int dial_get(int r, int c, int32_t *v) { (void)c; *v = *DIAL[r].at; return 1; }
+static void dial_set(int r, int c, int32_t v) { (void)c; *DIAL[r].at = (int)v; }
+
+static const SxColumn MOB_COL[] = { { "Health", 1, 200, 1, HEARTS }, { "Hits for", 0, 40, 1, HEARTS }, { "Speed", 0, 3000, 10, SPEED },
+                                    { "Drops", 0, 16, 1, PLAIN }, { "Attacks", 0, 1, 1, 1, 1, SX_YES_NO, "" }, { NULL } };
+static const char *mob_id(int r) { return MOBS[r].name; }
+static int mob_get(int r, int c, int32_t *v)
+{
+    const MobInfo *m = &MOBS[r];
+    *v = c == 0 ? m->health : c == 1 ? m->dmg : c == 2 ? m->speed : c == 3 ? m->most : m->hostile;
+    if (IS_VEHICLE(r)) return c == 0;
+    if (r == MOB_SLIME && c < 2) return 0;                /* they go by its size */
+    return 1;
+}
+static void mob_set(int r, int c, int32_t v)
+{
+    MobInfo *m = &MOBS[r];
+    if (c == 0) m->health = (uint8_t)v;
+    else if (c == 1) m->dmg = (uint8_t)v;
+    else if (c == 2) m->speed = v;
+    else if (c == 3) m->most = (uint8_t)v;
+    else m->hostile = (uint8_t)v;
+}
+
+/* items: every plain one, and a block's item where a stack or fuel can be told apart */
+static const SxColumn ITEM_COL[] = { { "Stack", 1, 64, 1, PLAIN }, { "Lasts", 1, 5000, 1, 1, 1, 0, "uses" }, { "Digs", 1, 40, 1, 1, 1, 0, "times a hand" },
+                                     { "Food", 1, 20, 1, 1, 2, 1, "drumsticks" }, { "Burns", 20, 32000, 20, 1, 20, 0, "seconds" }, { NULL } };
+static uint8_t item_fits[I_END];                          /* bits: which columns say something about it, as it was made */
+static const ItemInfo *item_at(int r) { return item_info((item_t)r); }
+static int item_get(int r, int c, int32_t *v)
+{
+    static int ready;
+    const ItemInfo *t;
+    int i;
+    if (!ready++) for (i = 1; i < I_END; i++) if ((t = item_at(i)) != NULL && t->stack)
+        item_fits[i] = (uint8_t)(1 | (t->uses ? 2 : 0) | (t->tool >= TOOL_PICK && t->tool <= TOOL_SHOVEL ? 4 : 0) | (t->tool == TOOL_SHEARS ? 4 : 0) | (t->food ? 8 : 0) | (t->burn ? 16 : 0));
+    if (!(item_fits[r] >> c & 1)) return 0;
+    t = item_at(r);
+    *v = c == 0 ? t->stack : c == 1 ? t->uses : c == 2 ? t->speed : c == 3 ? t->food : t->burn;
+    return 1;
+}
+static void item_set(int r, int c, int32_t v)
+{
+    ItemInfo *t = (ItemInfo *)(uintptr_t)item_at(r);      /* not const in this build (NUM_TABLE) */
+    if (c == 0) t->stack = (uint8_t)v;
+    else if (c == 1) t->uses = (uint16_t)v;
+    else if (c == 2) t->speed = (uint8_t)v;
+    else if (c == 3) t->food = (uint8_t)v;
+    else t->burn = (uint16_t)v;
+}
+static const char *item_id(int r) { const ItemInfo *t = item_at(r); static char b[48]; snprintf(b, sizeof(b), "%s%.40s", r < B_COUNT ? "block " : "", t ? t->id_name : "?"); return b; }
+static const char *item_name(int r) { const ItemInfo *t = item_at(r); return t ? t->name : "?"; }
+
+static const SxColumn RECIPE_COL[] = { { "Makes", 1, 64, 1, PLAIN }, { "First", 1, 64, 1, PLAIN }, { "Second", 1, 64, 1, PLAIN }, { "Third", 1, 64, 1, PLAIN },
+                                       { "Fourth", 1, 64, 1, PLAIN }, { NULL } };
+static const char *recipe_id(int r)
+{
+    static char b[128];
+    int i, n = snprintf(b, sizeof(b), "%.30s from", item_id_name(RECIPES[r].out));
+    for (i = 0; i < RECIPE_IN; i++) if (RECIPES[r].n[i]) n += snprintf(b + n, sizeof(b) - (size_t)n, " %.22s", item_id_name(RECIPES[r].in[i]));
+    return b;
+}
+static const char *recipe_name(int r) { return item_name(RECIPES[r].out); }
+static const char *recipe_word(int r, int c)
+{
+    static char b[32];
+    int i;
+    if (!c) return NULL;
+    snprintf(b, sizeof(b), "%.30s", item_name(RECIPES[r].in[c - 1]));
+    for (i = 0; b[i]; i++) if (b[i] >= 'A' && b[i] <= 'Z') b[i] = (char)(b[i] + 32);
+    return b;
+}
+static int recipe_get(int r, int c, int32_t *v)
+{
+    if (RECIPES[r].in[0] == B_FIRE) return 0;             /* the ones nobody can make */
+    *v = c ? RECIPES[r].n[c - 1] : RECIPES[r].nout;
+    return *v > 0;
+}
+static void recipe_set(int r, int c, int32_t v)
+{
+    recipe_sum(r);                                        /* steps know a recipe by how it was made */
+    if (c) RECIPES[r].n[c - 1] = (uint8_t)v; else RECIPES[r].nout = (uint8_t)v;
+}
+
+/* blocks: a block and all its states that had the same number */
+static const SxColumn BLOCK_COL[] = { { "Hardness", 0, 254, 1, 1, 10, 1, "" }, { "Gives light", 0, 15, 1, PLAIN }, { "Needs tool", 0, 4, 1, 1, 1, 0, "" }, { NULL } };
+static const char *block_word(int r, int c)
+{
+    static const char *const TIER[5] = { "any", "wood", "stone", "iron", "diamond" };
+    return c == 2 ? TIER[BLOCKS[r + 1].tier < 5 ? BLOCKS[r + 1].tier : 4] : NULL;
+}
+extern uint8_t EMIT_LV[STATE_MAX];            /* core/light.c */
+static const char *block_id(int r) { return BLOCKS[r + 1].id_name; }
+static const char *block_name(int r) { return BLOCKS[r + 1].name; }
+static int block_get(int r, int c, int32_t *v)
+{
+    const BlockInfo *b = &BLOCKS[r + 1];
+    *v = c == 0 ? b->hard : c == 1 ? b->emit : b->tier;
+    if (b->liquid || b->hard == 255) return 0;            /* water, lava, bedrock: nothing digs them */
+    return c != 2 || b->tool != TOOL_NONE;
+}
+static void block_set(int r, int c, int32_t v)
+{
+    int i, was;
+    block_get(r, c, &was);
+    for (i = 1; i < STATE_COUNT; i++) {
+        BlockInfo *b = &BLOCKS[i];
+        if (state_base((bid_t)i) != r + 1) continue;
+        if (c == 0) { if (b->hard == was) b->hard = (uint8_t)v; }
+        else if (c == 2) { if (b->tier == was) b->tier = (uint8_t)v; }
+        else if (b->emit == was || i == r + 1) {
+            b->emit = (uint8_t)v;
+            EMIT_LV[i] = (uint8_t)v;                      /* the light's own copy, once it has one */
+            BLOCK_FL[i] = (uint8_t)(v ? BLOCK_FL[i] | BFL_EMIT : BLOCK_FL[i] & ~BFL_EMIT);
+        }
+    }
+}
+
+static SxTable TABLES[] = {
+    { "How it plays", NULL, NULL, DIALS, dial_id, dial_name, dial_group, dial_cell, NULL, dial_get, dial_set },
+    { "Creatures", "New health is for new ones. Drops: the most they leave.", MOB_COL, MOB_KINDS, mob_id, mob_id, NULL, NULL, NULL, mob_get, mob_set },
+    { "Blocks", "Harder takes longer to dig. Light shows on ones placed after.", BLOCK_COL, B_COUNT - 1, block_id, block_name, NULL, NULL, block_word, block_get, block_set },
+    { "Items", "Food is in drumsticks. Digs is how much faster than a hand.", ITEM_COL, I_END, item_id, item_name, NULL, NULL, NULL, item_get, item_set },
+    { "Recipes", "How many of each part, and how many you get.", RECIPE_COL, 0, recipe_id, recipe_name, NULL, NULL, recipe_word, recipe_get, recipe_set },
+    { NULL } };
+static void __attribute__((constructor)) count_recipes(void) { TABLES[4].rows = RECIPE_N; }
+#else
+#define TABLES NULL                           /* older ones have them spread out, fixed in the code */
+#endif
+#undef SPEED
+#undef SHARE
+#undef TICKS
+#undef HEARTS
+#undef PLAIN
+#undef ONE_IN
+#undef TIRED
+
 /* ---------------------------------------------------------------- saved worlds: read only */
 static Save *save;
 static int save_ok;
@@ -749,5 +913,5 @@ const SxGameInfo sx_info = {
     .meter = meter, .tex_count = tex_count, .tex_get = tex_get, .scene_names = SCENES, .scene = scene,
     .world_list = world_list, .world_open = world_open, .world_tile = world_tile, .world_close = world_close,
     .step_bytes = STEP, .steps_a_second = 20, .facts = FACTS, .look = look, .run = run, .into = into, .busy = busy,
-    .save_now = save_now, .start_from = start_from, .choices = choices, .place = place, .place_right = place_right, .ready = READY
+    .save_now = save_now, .start_from = start_from, .choices = choices, .place = place, .place_right = place_right, .ready = READY, .tables = TABLES
 };

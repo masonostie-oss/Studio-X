@@ -1,4 +1,4 @@
-/* Studio-X's screens: the game picker, the preview with its DSi budget bars, the scenes, the replays, the before and after,
+/* Studio-X's screens: the game picker, the preview with its DSi budget bars, the numbers, the scenes, the replays, the before and after,
  * the stress test, the texture viewer and the world viewer. Everything is drawn into one 15-bit canvas with ow-core's canvas and menu kit,
  * so the checks can draw the same screens without a window. Nothing here knows any one game: a game says what it has in
  * its SxGameInfo. SPDX-License-Identifier: MIT */
@@ -38,6 +38,7 @@
 #define GOOD  OW_RGB(9, 23, 12)
 #define AMBER OW_RGB(30, 21, 5)
 #define RED   OW_RGB(30, 8, 7)
+#define GOOD_INK OW_RGB(15, 29, 18)          /* green to read, on the panels */
 
 /* what the window (win_main.c) or a check does for the screens */
 typedef struct {
@@ -98,7 +99,7 @@ typedef struct {
     uint32_t ns[2048];
 } Run;
 
-enum { TAB_GAMES, TAB_PLAY, TAB_SCENES, TAB_REPLAYS, TAB_COMPARE, TAB_STRESS, TAB_TEXTURES, TAB_WORLDS, TAB_COUNT };
+enum { TAB_GAMES, TAB_PLAY, TAB_NUMBERS, TAB_SCENES, TAB_REPLAYS, TAB_COMPARE, TAB_STRESS, TAB_TEXTURES, TAB_WORLDS, TAB_COUNT };
 
 /* a scene to jump to: a game's choices by name, so a list that grows never spoils it */
 #define PICK_LEN 28
@@ -117,7 +118,7 @@ typedef struct {
     char on[20], line[64];
 } ReplayRow;
 #define REPLAYS_MAX 200
-enum { ASK_NONE, ASK_BUG, ASK_SCENE, ASK_RENAME };
+enum { ASK_NONE, ASK_BUG, ASK_SCENE, ASK_RENAME, ASK_NUMBER };
 #define ASK_LEN 118
 #define TILE_CACHE 8192
 typedef struct { int32_t x, z; uint8_t state; uint16_t px[256]; } MapTile;   /* state: 0 empty, else 1 + what world_tile gave */
@@ -193,9 +194,20 @@ typedef struct {
     int checking, check_row, check_all;       /* a check runs, on this row, and goes on to the next */
     /* a replay being watched, on one or two versions */
     int watching, watch_n, watch_paused, watch_from, watch_piece, watch_step, watch_end;
+    int with_mine;                            /* replays are checked with the player's changed numbers */
     Player watch[2];
     char watch_title[2][40], watch_what[64];
+    /* the numbers */
+    Numbers nums;                             /* the open game's; they go along to a scene and to another version */
+    int num_table, num_scroll, num_sort, num_down, num_only;    /* num_sort: a column + 1, 0 = the game's own order; num_only: changed ones */
+    int num_row, num_col;                     /* the cell picked */
+    char find[24];
+    int finding;                              /* the keys go to the search box, not to the game */
+    int nums_kept;                            /* they are in a file as they are now */
+    int16_t num_list[1024];                   /* the rows that show, in order */
+    int num_listed;
 } Studio;
+#define STUDIO_PLAYS(s) ((s)->tab == TAB_PLAY || (s)->tab == TAB_NUMBERS)    /* the preview runs */
 
 /* a library found: by name, the newest version of each game first. 0 = no room */
 int  studio_add(StudioHost *h, const char *file, const SxGameInfo *info);
@@ -228,6 +240,13 @@ void compare_tab(Studio *s, const StudioInput *in, OwCanvas *c);
 void worlds_tab(Studio *s, const StudioInput *in, OwCanvas *c);
 void compare_leave(Studio *s);                /* closes the scratch copies */
 void picker_leave(Studio *s);                 /* and the one a cover is being made with */
+void tune_tab(Studio *s, const StudioInput *in, OwCanvas *c);
+void tune_typed(Studio *s, const char *text); /* the picked cell's number, as it was typed */
+int  tune_drop(Studio *s, const char *path);  /* a file of changes dropped on the window: 1 = it was one */
+void tune_keep(Studio *s);                    /* changes not in a file yet go into one */
+int  tune_save(Studio *s, const char *mark);  /* 1 = written */
+void studio_restart(Studio *s);                /* the open game from its title, or the scene again */
+void studio_keys(Studio *s, const StudioInput *in, OwCanvas *c);    /* the preview's screens and its shortcut keys */
 void worlds_forget(Studio *s);                /* another game: its worlds are not these */
 void scenes_tab(Studio *s, const StudioInput *in, OwCanvas *c);
 void scenes_leave(Studio *s);

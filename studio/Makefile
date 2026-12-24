@@ -44,19 +44,21 @@ $(B)/Studio-X.exe: app/win_main.c $(APP_SRC) $(APP_H) $(wildcard $(OWDIR)/plat/o
 $(B)/test_gx: tests/test_gx.c $(STAND) $(STAND_H)
 	@mkdir -p $(B)
 	$(CC) -std=gnu99 $(WARN) -O2 $(SSE) -Inds -I$(OWDIR) tests/test_gx.c $(STAND) -o $@
-$(B)/test_studio $(B)/test_play: $(B)/%: tests/%.c tests/host.h $(APP_SRC) $(APP_H)
+$(B)/test_studio $(B)/test_play $(B)/test_numbers: $(B)/%: tests/%.c tests/host.h $(APP_SRC) $(APP_H)
 	@mkdir -p $(B)
 	$(CC) -m32 $(TOOLF) -D_GNU_SOURCE $< $(APP_SRC) -o $@ -ldl
-TESTS := $(B)/test_studio $(B)/test_play
+TESTS := $(B)/test_studio $(B)/test_play $(B)/test_numbers
 
 test: $(B)/test_gx $(TESTS) $(addprefix host-,$(NAMES))
 	$(B)/test_gx
 	$(B)/test_studio $(B)/host
 	$(B)/test_play $(B)/host
+	$(B)/test_numbers $(B)/host
 
 shots: $(TESTS) $(addprefix host-,$(NAMES))
 	@mkdir -p $(B)/shots
 	$(B)/test_studio $(B)/host $(B)/shots
 	$(B)/test_play $(B)/host $(B)/shots
+	$(B)/test_numbers $(B)/host $(B)/shots
 
 .PHONY: all test windows shots

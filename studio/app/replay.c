@@ -1,4 +1,5 @@
-/* See replay.h. A replay's folder: info.txt, then a folder a piece (00, 01, ...) with world/, moves.orp and facts.txt.
+/* See replay.h. A replay's folder: info.txt, then a folder a piece (00, 01, ...) with world/, moves.orp, facts.txt
+ * and, if the player had changed any of the game's numbers, numbers.txt.
  * SPDX-License-Identifier: MIT */
 #include "replay.h"
 #include "ow_bytes.h"
@@ -16,12 +17,13 @@ void piece_free(Piece *p)
 {
     free(p->step);
     free(p->fact);
+    free(p->number);
     memset(p, 0, sizeof(*p));
 }
 static void piece_clear(Piece *p, const SxGameInfo *info)
 {
     int i;
-    p->steps = p->facts = p->names = 0;
+    p->steps = p->facts = p->names = p->numbers = 0;
     p->step_bytes = info->step_bytes;
     p->rate = info->steps_a_second;
     for (i = 0; i < SX_FACTS && info->facts[i].name; i++) snprintf(p->name[p->names++], sizeof(p->name[0]), "%s", info->facts[i].name);
@@ -52,6 +54,45 @@ static int add_fact(Piece *p, const FactRow v)
     memcpy(p->fact[p->facts++], v, sizeof(FactRow));
     return 1;
 }
+static int add_number(Piece *p, int at, const char *key, int32_t v)
+{
+    NumberAt *q = p->numbers ? &p->number[p->numbers - 1] : NULL;
+    if (!q || q->at != at || strcmp(q->key, key)) {       /* a slider being dragged: once a step is enough */
+        if (!grow((void **)&p->number, &p->number_room, p->numbers + 1, sizeof(NumberAt))) return 0;
+        q = &p->number[p->numbers++];
+        q->at = at;
+        snprintf(q->key, sizeof(q->key), "%s", key);
+    }
+    q->v = v;
+    return 1;
+}
+static int write_numbers(const Piece *p, const char *dir)
+{
+    char path[FS_PATH];
+    FILE *f;
+    int i;
+    if (!p->numbers) return 1;
+    snprintf(path, sizeof(path), "%.380s/numbers.txt", dir);
+    if (!(f = fopen(path, "wb"))) return 0;
+    for (i = 0; i < p->numbers; i++) fprintf(f, "%d %d %s\n", p->number[i].at, (int)p->number[i].v, p->number[i].key);
+    i = !ferror(f);
+    return !fclose(f) && i;
+}
+static int read_numbers(Piece *p, const char *dir)
+{
+    char path[FS_PATH], line[KEY_LEN + 40];
+    FILE *f;
+    int ok = 1;
+    snprintf(path, sizeof(path), "%.380s/numbers.txt", dir);
+    if (!(f = fopen(path, "rb"))) return 1;               /* most have none */
+    while (ok && fgets(line, sizeof(line), f)) {
+        int at, v, n = 0;
+        line[strcspn(line, "\r\n")] = 0;
+        ok = sscanf(line, "%d %d %n", &at, &v, &n) == 2 && n && at >= 0 && add_number(p, at, line + n, v);
+    }
+    fclose(f);
+    return ok;
+}
 static int write_facts(const char *dir, char name[][28], int names, FactRow *row, int rows)
 {
     char path[FS_PATH];
@@ -77,7 +118,7 @@ static int piece_save(Piece *p, const char *dir)
     snprintf(path, sizeof(path), "%.380s/moves.orp", dir);
     if (!ow_rec_start(&rec, path, p->step_bytes, h, sizeof(h))) return 0;
     for (i = 0; i < p->steps; i++) ow_rec_frame(&rec, p->step + i * p->step_bytes);
-    return ow_rec_finish(&rec, 0) && write_facts(dir, p->name, p->names, p->fact, p->facts);
+    return ow_rec_finish(&rec, 0) && write_facts(dir, p->name, p->names, p->fact, p->facts) && write_numbers(p, dir);
 }
 int piece_load(Piece *p, const char *dir)
 {
@@ -87,7 +128,8 @@ int piece_load(Piece *p, const char *dir)
     FILE *f;
     FILE *peek;
     int n, i, ok = 1;
-    p->steps = p->facts = p->names = 0;
+    p->steps = p->facts = p->names = p->numbers = 0;
+    if (!read_numbers(p, dir)) return 0;
     snprintf(path, sizeof(path), "%.380s/moves.orp", dir);
     if (!(peek = fopen(path, "rb"))) return 0;            /* a step's size first, to open it with */
     n = (int)fread(h, 1, sizeof(h), peek);
@@ -252,6 +294,14 @@ static int cut(Tape *t)
     t->at = next;
     piece_clear(&t->p[next], g->info);
     memcpy(t->p[next].extra, extra, SX_EXTRA);
+    if (t->nums) {
+        int i = 0, k, r, c;
+        char key[KEY_LEN];
+        while (numbers_next(t->nums, &i, &k, &r, &c)) {
+            numbers_key(t->nums, k, r, c, key);
+            add_number(&t->p[next], 0, key, numbers_get(t->nums, k, r, c));
+        }
+    }
     g->listen(SX_TAKE);
     t->on = 1;
     us = t->us() - us;
@@ -275,6 +325,12 @@ void tape_open(Tape *t, const SxGame *g, uint32_t (*us)(void))
     t->us = us;
     t->wait = 30;
     t->gap = PIECE_GAP;
+}
+void tape_number(Tape *t, const char *key, int32_t v)
+{
+    if (!t->g || !t->on) return;
+    hear(t);                                              /* the steps made with the old one */
+    add_number(&t->p[t->at], t->p[t->at].steps, key, v);
 }
 void tape_frame(Tape *t)
 {
@@ -349,11 +405,12 @@ int tape_last(Tape *t, const char *dir, const char *name, const char *date, cons
 }
 
 /* ---------------------------------------------------------------- playing one */
-void player_start(Player *q, const SxGame *g, const char *card, const Replay *r)
+void player_start(Player *q, const SxGame *g, const char *card, const Replay *r, const Numbers *mine)
 {
-    piece_free(&q->p);
-    memset(q, 0, sizeof(*q));
+    player_free(q);
     q->g = g;
+    q->mine = mine && mine->changed ? mine : NULL;
+    numbers_open(&q->nums, g);
     q->r = *r;
     snprintf(q->card, sizeof(q->card), "%.15s", card);
     if (!tape_can(g)) { q->stage = -1; snprintf(q->why, sizeof(q->why), "This version can't play replays."); }
@@ -361,6 +418,7 @@ void player_start(Player *q, const SxGame *g, const char *card, const Replay *r)
 void player_free(Player *q)
 {
     piece_free(&q->p);
+    numbers_close(&q->nums);
     memset(q, 0, sizeof(*q));
 }
 int player_enter(Player *q)
@@ -393,23 +451,39 @@ int player_piece(Player *q, int piece)
     strcat(a, "/world");
     if (!fs_copy_tree(a, b, 0xFFFFFFFFu)) { snprintf(q->why, sizeof(q->why), "Its world could not be copied. Is the disk full?"); return 0; }
     q->g->listen(SX_PLAIN);
+    numbers_reset(&q->nums);
+    q->next_number = q->lacks = 0;
+    player_numbers(q, 0);
     if (!q->g->start_from(b, q->p.extra, SX_LOAD)) { snprintf(q->why, sizeof(q->why), "This version can't open its world."); return 0; }
     q->g->listen(SX_GIVE);
     return 1;
 }
+int player_waits(const Player *q, int step) { return q->next_number < q->p.numbers && q->p.number[q->next_number].at <= step; }
+void player_numbers(Player *q, int step)
+{
+    int i = 0, t, r, c;
+    char key[KEY_LEN];
+    if (!player_waits(q, step) && (step || q->next_number)) return;
+    for (; player_waits(q, step); q->next_number++) q->lacks += !numbers_set_key(&q->nums, q->p.number[q->next_number].key, q->p.number[q->next_number].v);
+    while (q->mine && numbers_next(q->mine, &i, &t, &r, &c)) {
+        numbers_key(q->mine, t, r, c, key);
+        numbers_set_key(&q->nums, key, numbers_get(q->mine, t, r, c));
+    }
+}
 int player_step(Player *q, int step)
 {
     int i;
+    player_numbers(q, step);
     for (i = 0; i < 200; i++) if (q->g->give(q->p.step + step * q->p.step_bytes, 1)) return 1;
     snprintf(q->why, sizeof(q->why), "The game got stuck.");
     return 0;
 }
 
 /* ---------------------------------------------------------------- checking a version */
-void check_start(Check *k, const SxGame *g, const char *card, const Replay *r)
+void check_start(Check *k, const SxGame *g, const char *card, const Replay *r, const Numbers *mine)
 {
     check_free(k);
-    player_start(&k->q, g, card, r);
+    player_start(&k->q, g, card, r, mine);
     k->step = -1;
     k->broke_piece = -1;
 }

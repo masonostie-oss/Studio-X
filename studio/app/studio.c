@@ -77,7 +77,7 @@ int st_row(Studio *s, OwCanvas *c, int x, int y, int w, const char *name, const 
     int focused, hit = ow_ui_area(&s->ui, x, y, w, 19, &focused);
     ow_fill(c, x, y, w, 19, lit ? GOOD : focused ? OW_RGB(12, 14, 18) : LINE);
     st_text(c, x + 7, y + 6, name, INK);
-    if (right[0]) st_right(c, x + w - 7, y + 6, right, lit ? INK : col == GOOD ? OW_RGB(15, 29, 18) : col);
+    if (right[0]) st_right(c, x + w - 7, y + 6, right, lit ? INK : col == GOOD ? GOOD_INK : col);
     return hit;
 }
 
@@ -175,6 +175,9 @@ void studio_fresh(Studio *s)
     s->snd_w = s->snd_r = 0;
     peaks_clear(s);
     tape_open(&s->tape, s->game, s->host->us);
+    if (s->game && s->nums.tables) { numbers_give(&s->nums, s->game); s->nums.g = s->game; }
+    s->tape.nums = &s->nums;
+    s->finding = 0;
 }
 void studio_end_replay(Studio *s)
 {
@@ -202,16 +205,42 @@ static void close_game(Studio *s)
     if (s->game) s->host->close(0);
     s->game = NULL;
 }
+/* the numbers of the game that was open, by name, for another version of it */
+typedef struct { char key[KEY_LEN]; int32_t v; } Carried;
+static Carried *carry(Studio *s, int *n)
+{
+    Carried *q = s->nums.changed ? (Carried *)malloc((size_t)s->nums.changed * sizeof(Carried)) : NULL;
+    int i = 0, t, r, c;
+    *n = 0;
+    while (q && numbers_next(&s->nums, &i, &t, &r, &c)) {
+        numbers_key(&s->nums, t, r, c, q[*n].key);
+        q[(*n)++].v = numbers_get(&s->nums, t, r, c);
+    }
+    return q;
+}
 int studio_open(Studio *s, int i)
 {
     static const SxInput NOTHING;
     const char *why = "The game could not be opened.";
+    char was[32] = "";
+    int n = 0, k, lost = 0, kept = s->nums_kept;
+    Carried *q = NULL;
+    if (s->nums.g && s->which >= 0) snprintf(was, sizeof(was), "%s", s->host->g[s->which].name);
+    if (i >= 0 && i < s->host->n && !strcmp(was, s->host->g[i].name)) q = carry(s, &n);
+    else tune_keep(s);
     close_game(s);
+    numbers_close(&s->nums);
     s->ntex = 0;
     s->which = i;
     if (i >= 0 && i < s->host->n) s->game = s->host->open(i, 0, &why);
+    numbers_open(&s->nums, s->game);
+    s->num_table = s->num_scroll = s->num_sort = s->num_row = s->num_col = s->num_only = s->find[0] = 0;
+    for (k = 0; s->game && k < n; k++) lost += !numbers_set_key(&s->nums, q[k].key, q[k].v);
+    free(q);
+    s->nums_kept = kept && !lost;
     studio_fresh(s);
     if (!s->game) { s->problem = why; s->which = -1; return 0; }
+    if (lost) { snprintf(was, sizeof(was), "%d", lost); studio_say(s, "Some of your changed numbers aren't in this version."); }
     s->game->step(&NOTHING);                  /* past its start-up, so every tab has something to read */
     return 1;
 }
@@ -219,7 +248,9 @@ void studio_quit(Studio *s)
 {
     picker_leave(s);
     compare_leave(s);
+    tune_keep(s);
     close_game(s);
+    numbers_close(&s->nums);
     fs_drop_scratch(TAPE_DIR);
 }
 
@@ -359,7 +390,7 @@ static void after_step(Studio *s)
 }
 int studio_sound(Studio *s, int16_t *out, int n)
 {
-    int i, play = s->sound && s->game && !s->paused && s->tab == TAB_PLAY;
+    int i, play = s->sound && s->game && !s->paused && STUDIO_PLAYS(s);
     if (s->snd_w - s->snd_r > (uint32_t)n + 3000) s->snd_r = s->snd_w - (uint32_t)n - 1000;    /* too far behind: catch up */
     for (i = 0; i < n; i++) {
         out[i] = 0;
@@ -378,6 +409,20 @@ static void toggle_replay(Studio *s)
     tape_record(&s->tape, when);
 }
 
+void studio_restart(Studio *s)
+{
+    if (s->home) { if (scene_go(s, s->place_pick)) s->tab = TAB_SCENES; }
+    else if (!studio_open(s, s->which)) studio_say(s, s->problem);
+}
+void studio_keys(Studio *s, const StudioInput *in, OwCanvas *c)
+{
+    if (in->picture) take_picture(s);
+    if (in->clip) toggle_clip(s);
+    if (in->replay) toggle_replay(s);
+    if (in->bug) bug_press(s);
+    st_blit(c, SCREEN_X, TOP_Y, s->game->top, SX_W, SX_H);
+    st_blit(c, SCREEN_X, BOTTOM_Y, s->game->bottom, SX_W, SX_H);
+}
 static void preview(Studio *s, const StudioInput *in, OwCanvas *c)
 {
     static const char *const KEYS[][2] = {
@@ -386,12 +431,7 @@ static void preview(Studio *s, const StudioInput *in, OwCanvas *c)
     char a[120];
     int i, y = TOP_Y, x = PANEL_X + 10, w = PANEL_W - 20;
     uint16_t col;
-    if (in->picture) take_picture(s);
-    if (in->clip) toggle_clip(s);
-    if (in->replay) toggle_replay(s);
-    if (in->bug) bug_press(s);
-    st_blit(c, SCREEN_X, TOP_Y, s->game->top, SX_W, SX_H);
-    st_blit(c, SCREEN_X, BOTTOM_Y, s->game->bottom, SX_W, SX_H);
+    studio_keys(s, in, c);
     s->nbar = st_measure(s->game, s->bar);
     if (s->game->stats->lost > s->lost_peak) s->lost_peak = s->game->stats->lost;
     for (i = 0; i < s->nbar; i++) {
@@ -411,8 +451,7 @@ static void preview(Studio *s, const StudioInput *in, OwCanvas *c)
     y = TOP_Y + BODY_H - 148;
     if (ow_ui_button(&s->ui, c, x, y, 70, 20, s->paused ? "Go on" : "Pause")) s->paused = !s->paused;
     if (ow_ui_button(&s->ui, c, x + 75, y, 70, 20, "Restart") || in->restart) {
-        if (s->home) { if (scene_go(s, s->place_pick)) s->tab = TAB_SCENES; }        /* the scene again */
-        else if (!studio_open(s, s->which)) studio_say(s, s->problem);
+        studio_restart(s);
         return;
     }
     if (ow_ui_button(&s->ui, c, x + 150, y, 60, 20, s->sound ? "Sound" : "Muted")) s->sound = !s->sound;
@@ -453,8 +492,8 @@ static int over_bottom(const StudioInput *in, int sx)
 }
 void studio_frame(Studio *s, const StudioInput *in, OwCanvas *c)
 {
-    static const char *const TABS[TAB_COUNT] = { "Games", "Play", "Scenes", "Replays", "Before/after", "Stress test", "Textures", "Worlds" };
-    static const int TAB_W[TAB_COUNT] = { 52, 44, 56, 62, 90, 84, 66, 56 };
+    static const char *const TABS[TAB_COUNT] = { "Games", "Play", "Numbers", "Scenes", "Replays", "Before/after", "Stress test", "Textures", "Worlds" };
+    static const int TAB_W[TAB_COUNT] = { 50, 40, 62, 54, 60, 84, 76, 64, 52 };
     static StudioInput still;
     const StudioInput *real = in;
     OwUiInput u;
@@ -466,14 +505,15 @@ void studio_frame(Studio *s, const StudioInput *in, OwCanvas *c)
         still.ptr_x = still.ptr_y = -1;
         in = &still;
         s->keys_off = 1;
-    } else if (!in->keys) s->keys_off = 0;
-    if (in->pause && s->tab == TAB_PLAY) s->paused = !s->paused;
+    } else if (s->finding) s->keys_off = 1;
+    else if (!in->keys) s->keys_off = 0;
+    if (in->pause && STUDIO_PLAYS(s)) s->paused = !s->paused;
     if (!in->ptr_down) s->touching = 0;
     else if (!s->ui.was_down) {                          /* a press that began on a bottom screen */
-        if ((s->tab == TAB_PLAY || s->tab == TAB_COMPARE) && over_bottom(in, SCREEN_X)) s->touching = 1;
+        if ((STUDIO_PLAYS(s) || s->tab == TAB_COMPARE) && over_bottom(in, SCREEN_X)) s->touching = 1;
         else if (s->tab == TAB_COMPARE && over_bottom(in, SCREEN2_X)) s->touching = 2;
     }
-    if (s->game && s->tab == TAB_PLAY && !s->paused && !s->ask) {
+    if (s->game && STUDIO_PLAYS(s) && !s->paused && !s->ask) {
         SxInput g;
         g.keys = s->keys_off ? 0 : in->keys & ~(uint32_t)SX_TOUCH;
         if (s->touching) g.keys |= SX_TOUCH;
@@ -487,7 +527,7 @@ void studio_frame(Studio *s, const StudioInput *in, OwCanvas *c)
     if (s->placing) scenes_work(s);
     if (in->dropped && in->dropped[0] && s->host->n) {
         if (!s->game && !studio_open(s, 0)) studio_say(s, s->problem);
-        else if (!replay_drop(s, in->dropped)) s->tab = TAB_WORLDS;
+        else if (!tune_drop(s, in->dropped) && !replay_drop(s, in->dropped)) s->tab = TAB_WORLDS;
     }
 
     memset(&u, 0, sizeof(u));
@@ -502,11 +542,12 @@ void studio_frame(Studio *s, const StudioInput *in, OwCanvas *c)
     for (i = 0, x = 70; i < TAB_COUNT; x += TAB_W[i++] + 3)
         if (ow_ui_button_lit(&s->ui, c, x, 1, TAB_W[i], 18, TABS[i], s->tab == i)) s->tab = i;
     if (s->game) {
-        snprintf(b, sizeof(b), "%.24s %.12s%s", s->game->info->name, s->game->info->version, s->paused && s->tab == TAB_PLAY ? "  PAUSED" : s->home ? "  practice" : "");
+        snprintf(b, sizeof(b), "%.24s %.12s%s", s->game->info->name, s->game->info->version, s->paused && STUDIO_PLAYS(s) ? "  PAUSED" : s->home ? "  practice" : "");
         st_right(c, c->w - 8, 5, b, INK);
     }
     if (s->tab != was) {
-        if (was == TAB_PLAY) stop_clip(s);
+        if (!STUDIO_PLAYS(s)) stop_clip(s);
+        s->finding = 0;
         picker_leave(s);
         if (was == TAB_STRESS || was == TAB_COMPARE) compare_leave(s);
         if (was == TAB_SCENES) scenes_leave(s);
@@ -515,6 +556,7 @@ void studio_frame(Studio *s, const StudioInput *in, OwCanvas *c)
     }
     if (s->tab == TAB_GAMES || !s->game) { picker_tab(s, in, c); if (s->tab != TAB_GAMES) picker_leave(s); }
     else if (s->tab == TAB_PLAY) preview(s, in, c);
+    else if (s->tab == TAB_NUMBERS) tune_tab(s, in, c);
     else if (s->tab == TAB_SCENES) scenes_tab(s, in, c);
     else if (s->tab == TAB_REPLAYS) replays_tab(s, in, c);
     else if (s->tab == TAB_TEXTURES) textures_tab(s, in, c);

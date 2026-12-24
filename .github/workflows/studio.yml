@@ -41,6 +41,7 @@ jobs:
           make -C studio -j4 host-voxel-1.0 LIBS="voxel-1.0=voxel_x:../voxel-1.0"
           studio/build/test_studio studio/build/host - "Voxel X"
           studio/build/test_play studio/build/host
+          studio/build/test_numbers studio/build/host
       - uses: actions/upload-artifact@v4
         with: {name: studio-pictures, path: studio/build/shots/*.png}
 

@@ -34,7 +34,7 @@ static void read_list(Studio *s)
     qsort(s->replay, (size_t)s->nreplay, sizeof(ReplayRow), later);
     for (i = 0; i < s->nreplay; i++) if (!strcmp(s->replay[i].r.dir, keep)) s->replay_sel = i;
 }
-void replays_forget(Studio *s) { s->replay_listed = s->nreplay = s->replay_sel = 0; s->check_on = -1; }
+void replays_forget(Studio *s) { s->with_mine = 0; s->replay_listed = s->nreplay = s->replay_sel = 0; s->check_on = -1; }
 static void select_dir(Studio *s, const char *dir)
 {
     int i;
@@ -71,7 +71,7 @@ static int start_check(Studio *s, int row)
     s->checking = 1;
     q->state = 0;
     q->line[0] = 0;
-    check_start(&s->check, g, s->host->card[1], &q->r);
+    check_start(&s->check, g, s->host->card[1], &q->r, s->with_mine ? &s->nums : NULL);
     return 1;
 }
 /* what the check found, kept with the row; its library stays open until another is needed */
@@ -117,14 +117,15 @@ static void start_watch(Studio *s)
         if (k->nd && (q->state != CHECK_BROKE || k->first_piece < piece)) differ_line(k, 0, s->watch_what, sizeof(s->watch_what));
         else snprintf(s->watch_what, sizeof(s->watch_what), "%.60s", q->line);
     } else snprintf(s->watch_what, sizeof(s->watch_what), "The whole replay, from its start.");
-    if (bad && old >= 0 && old != s->check_on) lib[n++] = old;
+    if (s->with_mine && s->nums.changed) lib[n++] = s->check_on;
+    else if (bad && old >= 0 && old != s->check_on) lib[n++] = old;
     lib[n++] = s->check_on;
     stop_check(s);
     for (i = 0; i < n; i++) {
         const SxGame *g = s->host->open(lib[i], i + 1, &why);
         if (!g) { studio_say(s, why); s->watch_n = i; stop_watch(s); return; }
-        player_start(&s->watch[i], g, s->host->card[i + 1], &q->r);
-        snprintf(s->watch_title[i], sizeof(s->watch_title[i]), "%.12s%s", s->host->g[lib[i]].version, n < 2 ? "" : i ? ", new" : ", as it was");
+        player_start(&s->watch[i], g, s->host->card[i + 1], &q->r, s->with_mine && i == n - 1 ? &s->nums : NULL);
+        snprintf(s->watch_title[i], sizeof(s->watch_title[i]), "%.12s%s", s->host->g[lib[i]].version, n < 2 ? "" : s->with_mine && s->nums.changed ? i ? ", your numbers" : ", as it is" : i ? ", new" : ", as it was");
         s->watch_n = i + 1;
     }
     s->watching = 1;                                      /* getting there */
@@ -163,7 +164,14 @@ static void play_on(Studio *s)
     int i, over = 1;
     for (i = 0; i < s->watch_n; i++) {
         Player *p = &s->watch[i];
-        while (p->frame < p->p.steps && p->frame < (int)p->g->done() + 2 && p->g->give(p->p.step + p->frame * p->p.step_bytes, 0)) p->frame++;
+        while (p->frame < p->p.steps && p->frame < (int)p->g->done() + 2) {
+            if (player_waits(p, p->frame)) {              /* a number changes here: not before the steps ahead of it are done */
+                if (p->frame > (int)p->g->done()) break;
+                player_numbers(p, p->frame);
+            }
+            if (!p->g->give(p->p.step + p->frame * p->p.step_bytes, 0)) break;
+            p->frame++;
+        }
         if (!p->g->stats->fatal) { p->g->step(&NOTHING); over &= (int)p->g->done() >= p->p.steps; }
     }
     s->watch_step = (int)s->watch[0].g->done();
@@ -365,6 +373,12 @@ void replays_tab(Studio *s, const StudioInput *in, OwCanvas *c)
         return;
     }
     if (ow_ui_button_lit(&s->ui, c, x + 228, y + 2, 90, 20, "Check", 1) && s->checking != 1) start_check(s, s->replay_sel);
+    if (s->nums.changed && ow_ui_button_lit(&s->ui, c, x + 324, y + 2, 140, 20, s->with_mine ? "Your numbers" : "The game's numbers", s->with_mine)) {
+        stop_check(s);
+        s->with_mine = !s->with_mine;
+        for (i = 0; i < s->nreplay; i++) s->replay[i].state = 0;
+        return;
+    }
     y += 32;
     ow_fill(c, x, y - 4, w, 1, LINE);
     if (s->checking == 1 && s->check_row == s->replay_sel) {
@@ -383,7 +397,10 @@ void replays_tab(Studio *s, const StudioInput *in, OwCanvas *c)
         if (mine && (q->state == CHECK_BROKE || q->state == CHECK_CANT)) { st_text(c, x + 9, y, k->q.why, INK); y += 14; }
         if (mine) for (i = 0; i < k->nd && i < 12; i++, y += 12) { differ_line(k, i, b, sizeof(b)); st_text(c, x + 9, y, b, INK); }
         else if (q->state != CHECK_SAME) { st_text(c, x + 9, y, "Press Check to see what.", DIM); y += 12; }
-        if (q->state == CHECK_CHANGED && mine) {
+        if (mine && k->q.lacks) { st_text(c, x + 9, y, "It was played with changed numbers that this version doesn't have.", AMBER); y += 14; }
+        if (q->state == CHECK_CHANGED && mine && s->with_mine && s->nums.changed) {
+            st_text(c, x, y + 6, "That is what your changed numbers do to it.", DIM);
+        } else if (q->state == CHECK_CHANGED && mine) {
             y += 6;
             if (!strcmp(q->on, q->r.base)) st_text(c, x, y, "It plays back a little differently from how it was recorded.", DIM);
             else st_text(c, x, y, "Meant to change? Then press \"This is right now\".", DIM);
@@ -393,7 +410,7 @@ void replays_tab(Studio *s, const StudioInput *in, OwCanvas *c)
     y = TOP_Y + BODY_H - 34;
     if (ow_ui_button_lit(&s->ui, c, x, y, 150, 24, q->state == CHECK_CHANGED || q->state == CHECK_BROKE ? "Watch where it changed" : "Watch it", q->state > CHECK_SAME)
         && q->state != CHECK_CANT) { start_watch(s); return; }
-    if (q->state == CHECK_CHANGED && s->checking && s->check_row == s->replay_sel && ow_ui_button(&s->ui, c, x + 158, y, 130, 24, "This is right now")) {
+    if (q->state == CHECK_CHANGED && !(s->with_mine && s->nums.changed) && s->checking && s->check_row == s->replay_sel && ow_ui_button(&s->ui, c, x + 158, y, 130, 24, "This is right now")) {
         if (check_accept(&s->check)) {
             q->r = s->check.q.r;
             q->state = CHECK_SAME;
