@@ -5,7 +5,7 @@
 #define SX_API_H
 #include <stdint.h>
 
-#define SX_ABI 2
+#define SX_ABI 3
 #define SX_W 256
 #define SX_H 192
 #define SX_AUDIO_RATE 32768
@@ -72,6 +72,21 @@ typedef struct {
     int places;
 } SxWorld;
 
+/* ---- playing the same moves again (replays and the bug button) ----
+ * A step is one tick of the game with what the player did in it, in the game's own words (SimIn, ow_input), not buttons, so
+ * new menus or controls never spoil a recording. Facts are what a player would notice, looked at once a second */
+#define SX_FACTS 16
+#define SX_STEP_MAX 32                /* bytes in one step, at most (ow-core's OW_FRAME_MAX) */
+#define SX_EXTRA 64
+enum { SX_NUMBER, SX_FINE, SX_SAME };  /* a fact: a plain number; 4096ths, shown to a tenth; a check number, only same or not */
+typedef struct { const char *name; int kind; } SxFact;
+enum { SX_PLAIN, SX_TAKE, SX_GIVE };  /* the player plays; the same, and the steps are written down; recorded steps play */
+enum { SX_GO_ON, SX_LOAD };
+
+/* ---- jump to a scene: rows of choices, each with its options */
+#define SX_CHOICES 8
+typedef struct { const char *name; const char *const *option; } SxChoice;   /* option ends with NULL */
+
 /* What a game tells Studio-X about itself, in studio/games/<game>/game.c. Anything it doesn't have stays NULL or 0 and
  * the app leaves that part out */
 typedef struct {
@@ -92,6 +107,24 @@ typedef struct {
     int  (*world_tile)(int32_t tx, int32_t tz, uint16_t px[256]);   /* 16 x 16 blocks from above, x across, z down; RGB555.
                                                               * 2 = something here was changed and saved, 1 = as made, 0 none */
     void (*world_close)(void);
+    /* replays. The game's file calls sx_took() after each tick, or takes the tick from sx_next() (nds/sx_play.c) */
+    int  step_bytes, steps_a_second;
+    const SxFact *facts;                        /* ends with a NULL name, at most SX_FACTS */
+    void (*look)(int32_t v[SX_FACTS]);          /* the facts now */
+    int  (*run)(const uint8_t *step);           /* one recorded step, now, loading whatever it needs: 1 = done, 0 = could not */
+    int  (*into)(int frame, SxInput *in);       /* from the title into the game, by the buttons: 1 = on its way, 0 = there */
+    int  (*busy)(void);                         /* 1: a bad moment to save and go on (digging, a chest open) */
+    /* saves the game now and gives the folder that holds it, NULL if it can't; extra: what a save doesn't keep */
+    const char *(*save_now)(uint8_t extra[SX_EXTRA]);
+    /* the state kept in a copy of that folder. SX_GO_ON: the game that just saved it goes on from exactly what was saved, so
+     * playing it again starts the same (dir is only read). SX_LOAD: a scratch copy becomes that game; dir is its own to write in */
+    int  (*start_from)(const char *dir, const uint8_t extra[SX_EXTRA], int how);
+    /* scenes, on a scratch copy only: the choices (ends with a NULL name), called before each frame until it gives 0 (there)
+     * or -1 (not in this version), and whether it came out as picked */
+    const SxChoice *(*choices)(void);
+    int  (*place)(const int *pick, int frame, SxInput *in);
+    int  (*place_right)(const int *pick, char *why, int n);
+    const char *const *ready;                   /* ready-made scenes, "Name|Place=Desert|Time=Noon": first options for the rest */
 } SxGameInfo;
 
 typedef struct {
@@ -110,6 +143,14 @@ typedef struct {
     int  (*world_open)(const char *path, SxWorld *w);
     int  (*world_tile)(int32_t tx, int32_t tz, uint16_t px[256]);
     void (*world_close)(void);
+    int  (*start_from)(const char *dir, const uint8_t extra[SX_EXTRA], int how);
+    /* recorded steps (nds/sx_play.c) */
+    void (*listen)(int mode);                   /* SX_PLAIN, SX_TAKE or SX_GIVE; forgets steps and facts not yet taken */
+    int  (*take)(uint8_t *out, int max);        /* SX_TAKE: up to max steps done since the last call, oldest first */
+    int  (*take_facts)(int32_t *out, int max);  /* up to max rows of SX_FACTS; the first is the start, then one a second */
+    int  (*broke)(void);                        /* 1: the steps do not follow on (another world, too many waiting) */
+    int  (*give)(const uint8_t *step, int now); /* SX_GIVE: now: run it (1, or 0 if it can't). Else it waits for the game's own next tick; 0 = full */
+    uint32_t (*done)(void);                     /* steps done since listen */
 } SxGame;
 
 typedef const SxGame *(*SxGameFn)(void);

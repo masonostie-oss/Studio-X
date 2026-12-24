@@ -21,17 +21,20 @@ STAND_H := sx_api.h nds/nds.h nds/fat.h nds/sx_int.h nds/sx_heap.h
 GAME_H  := $(wildcard $(SRC)/*/*.h) $(wildcard $(SRC)/*/*/*.h)
 OBJ     := $(patsubst $(SRC)/%.c,$(DIR)/src/%.o,$(GAME_SRC))
 
-$(OUT): $(OBJ) $(DIR)/game.o $(DIR)/sx_gx.o $(DIR)/sx_ds.o
+$(OUT): $(OBJ) $(DIR)/game.o $(DIR)/sx_gx.o $(DIR)/sx_play.o $(DIR)/sx_ds.o
 	@mkdir -p $(dir $@)
 	$(CC_) $(LINK) $^ -o $@
 # the game's own code: warnings are its own repo's business
 $(DIR)/src/%.o: $(SRC)/%.c $(GAME_H) $(STAND_H) games/$(GAME)/game.mk
 	@mkdir -p $(dir $@)
-	$(CC_) $(GAME_FLAGS) -w -O2 $(SSE) -Inds -I$(SRC)/ow-core -include nds/sx_heap.h $(if $(filter $(FRONT),$<),$(FRONT_FLAGS)) -c $< -o $@
+	$(CC_) $(GAME_FLAGS) -w -O2 $(SSE) -Inds -I$(SRC)/ow-core -include nds/sx_heap.h $(if $(filter $(FRONT),$<),$(FRONT_FLAGS)) $(if $(filter $(TICK),$<),$(TICK_FLAGS)) -c $< -o $@
 $(DIR)/game.o: games/$(GAME)/game.c $(GAME_H) $(STAND_H)
 	@mkdir -p $(dir $@)
 	$(CC_) $(GAME_FLAGS) $(WARN) -O2 $(SSE) -DSX_GAME_VERSION='"$(GAME_VERSION)"' -Inds -I$(SRC) -I$(SRC)/ow-core -c $< -o $@
 $(DIR)/sx_gx.o: nds/sx_gx.c $(STAND_H)
+	@mkdir -p $(dir $@)
+	$(CC_) -std=gnu99 $(WARN) -O2 $(SSE) -Inds -c $< -o $@
+$(DIR)/sx_play.o: nds/sx_play.c $(STAND_H)
 	@mkdir -p $(dir $@)
 	$(CC_) -std=gnu99 $(WARN) -O2 $(SSE) -Inds -c $< -o $@
 $(DIR)/sx_ds.o: nds/sx_ds.c $(STAND_H) $(OBJ)

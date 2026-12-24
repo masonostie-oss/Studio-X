@@ -23,12 +23,12 @@ static OwCanvas cv = { px, STUDIO_W, STUDIO_H };
 static LARGE_INTEGER freq;
 
 /* ---------------------------------------------------------------- opening games
- * Slot 0 is the preview, on the sd folder. 1 and 2 are copies with their own empty cards, for the stress test and the
- * before and after: a library file can only be loaded once, so they load a copy of it, from their own folder */
-static const char *const CARD[3] = { "sd/", "sxtmp1/", "sxtmp2/" };        /* at most 7 letters */
-static const char *const MARK[3] = { "", "sxtmp1\\made-by-studio-x", "sxtmp2\\made-by-studio-x" };
-static HMODULE lib[3];
-static const SxGame *run[3];
+ * Slot 0 is the preview, on the sd folder. 1 and 2 are copies with their own empty cards, for the tests, and 3 is the
+ * practice world a scene opens in: a library file can only be loaded once, so they load a copy of it, from their own folder */
+static const char *const CARD[SLOTS] = { "sd/", "sxtmp1/", "sxtmp2/", "sxtmp3/" };        /* at most 7 letters */
+static const char *const TMP[SLOTS] = { "", "sxtmp1", "sxtmp2", "sxtmp3" };
+static HMODULE lib[SLOTS];
+static const SxGame *run[SLOTS];
 
 static void close_slot(int slot)
 {
@@ -45,45 +45,10 @@ static void close_slot(int slot)
     lib[slot] = NULL;
 }
 
-/* everything in a folder; never through a link to somewhere else */
-static void empty_folder(const char *dir, int deep)
-{
-    char path[MAX_PATH];
-    WIN32_FIND_DATAA f;
-    HANDLE h;
-    snprintf(path, sizeof(path), "%.250s\\*", dir);
-    h = FindFirstFileA(path, &f);
-    if (h == INVALID_HANDLE_VALUE) return;
-    do {
-        if (!strcmp(f.cFileName, ".") || !strcmp(f.cFileName, "..")) continue;
-        if (snprintf(path, sizeof(path), "%s\\%s", dir, f.cFileName) >= (int)sizeof(path)) continue;
-        if (f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
-        if (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { if (deep < 8) empty_folder(path, deep + 1); RemoveDirectoryA(path); }
-        else DeleteFileA(path);
-    } while (FindNextFileA(h, &f));
-    FindClose(h);
-}
-/* a slot's scratch folder, made or emptied. One that Studio-X didn't make is left alone: 0 */
-static int fresh_card(int slot)
-{
-    char dir[16];
-    FILE *f;
-    snprintf(dir, sizeof(dir), "sxtmp%d", slot);
-    if (GetFileAttributesA(dir) != INVALID_FILE_ATTRIBUTES && GetFileAttributesA(MARK[slot]) == INVALID_FILE_ATTRIBUTES) return 0;
-    _mkdir(dir);
-    empty_folder(dir, 0);
-    f = fopen(MARK[slot], "wb");
-    return f && !fclose(f);
-}
 static void drop_cards(void)
 {
     int i;
-    char dir[16];
-    for (i = 1; i < 3; i++) if (GetFileAttributesA(MARK[i]) != INVALID_FILE_ATTRIBUTES) {
-        snprintf(dir, sizeof(dir), "sxtmp%d", i);
-        empty_folder(dir, 0);
-        RemoveDirectoryA(dir);
-    }
+    for (i = 1; i < SLOTS; i++) fs_drop_scratch(TMP[i]);
 }
 
 /* loading the library again is a clean start: nothing is left of the last run */
@@ -96,8 +61,8 @@ static const SxGame *open_slot(int i, int slot, const char **why)
     close_slot(slot);
     *why = text;
     if (slot) {
-        snprintf(copy, sizeof(copy), "sxtmp%d\\game.dll", slot);
-        if (!fresh_card(slot) || !CopyFileA(file, copy, FALSE)) { snprintf(text, sizeof(text), "Could not write to the folder Studio-X is in."); return NULL; }
+        snprintf(copy, sizeof(copy), "%s\\game.dll", TMP[slot]);
+        if (!fs_scratch(TMP[slot]) || !CopyFileA(file, copy, FALSE)) { snprintf(text, sizeof(text), "Could not write to the folder Studio-X is in."); return NULL; }
         file = copy;
     }
     lib[slot] = LoadLibraryA(file);
@@ -141,6 +106,15 @@ static void stamp(char *out, int n)
     snprintf(out, (size_t)n, "%04d-%02d-%02d %02d.%02d.%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
 }
 
+/* the folder it is in, with it picked */
+static void show_file(const char *path)
+{
+    char full[MAX_PATH], cmd[MAX_PATH + 16];
+    if (!GetFullPathNameA(path, sizeof(full), full, NULL) || strchr(full, '"')) return;
+    snprintf(cmd, sizeof(cmd), "/select,\"%s\"", full);
+    ShellExecuteA(NULL, "open", "explorer.exe", cmd, NULL, SW_SHOWNORMAL);
+}
+
 static void sound(void *user, int16_t *out, int n) { (void)user; studio_sound(&st, out, n); }
 
 static void read_input(StudioInput *in, int scale_ok, float scale, int left, int topy)
@@ -150,6 +124,7 @@ static void read_input(StudioInput *in, int scale_ok, float scale, int left, int
         { 'W', SX_UP }, { 'S', SX_DOWN }, { 'A', SX_LEFT }, { 'D', SX_RIGHT },
         { VK_SPACE, SX_A }, { VK_SHIFT, SX_B }, { 'R', SX_X }, { 'F', SX_Y }, { 'Q', SX_L }, { 'E', SX_R },
         { VK_RETURN, SX_START }, { VK_TAB, SX_SELECT } };
+    static int back;
     unsigned i;
     memset(in, 0, sizeof(*in));
     for (i = 0; i < sizeof(MAP) / sizeof(MAP[0]); i++) if (win.held[MAP[i].vk]) in->keys |= MAP[i].k;
@@ -157,8 +132,15 @@ static void read_input(StudioInput *in, int scale_ok, float scale, int left, int
     in->dy = win.pressed[VK_DOWN] - win.pressed[VK_UP];
     in->restart = win.pressed[VK_F5];
     in->pause = win.pressed[VK_F6];
+    in->replay = win.pressed[VK_F7];
+    in->bug = win.pressed[VK_F8];
     in->clip = win.pressed[VK_F9];
     in->picture = win.pressed[VK_F12];
+    in->typed = win.typed;
+    in->enter = win.pressed[VK_RETURN];
+    back = win.held[VK_BACK] ? back + 1 : 0;      /* held down, it goes on */
+    in->back = back == 1 || (back > 25 && back % 3 == 0);
+    in->esc = win.pressed[VK_ESCAPE];
     in->dropped = win.dropped;
     in->wheel = win.wheel;
     in->ptr_down = win.mouse_down || win.mouse_click;
@@ -273,7 +255,7 @@ static int self_check(void)
         RUN(30)
         in.clip = 1; RUN(1) in.clip = 0;
         if (GetFileAttributesA(st.saved) == INVALID_FILE_ATTRIBUTES) return 6;
-        for (round = TAB_TEXTURES; round < TAB_COUNT; round++) { st.tab = round; RUN(3) }
+        for (round = TAB_SCENES; round < TAB_COUNT; round++) { st.tab = round; RUN(3) }
         compare_leave(&st);
     }
     {                                             /* one whole stress test, on a copy, with a game open beside it */
@@ -285,6 +267,41 @@ static int self_check(void)
         if (st.run[0].failed || !st.run[0].r[0].frames) return 8;
         close_slot(1);
     }
+    for (k = 0; k < host.n; k++) {                /* a scene, half a minute recorded in it, a bug from it, and both played again */
+        static Check c;
+        static Replay r;
+        char dir[96];
+        if (k && !strcmp(host.g[k].name, host.g[k - 1].name)) continue;
+        if (!studio_open(&st, k)) return 10;
+        st.tab = TAB_SCENES;
+        RUN(2)
+        if (st.game->info->place) {
+            if (!scene_go(&st, st.pick)) return 10;
+            for (i = 0; i < 6000 && st.placing; i++) studio_frame(&st, &in, &cv);
+            if (!st.home || st.tab != TAB_PLAY) return 11;
+        }
+        st.tab = TAB_PLAY;
+        if (!tape_can(st.game)) continue;
+        RUN(60)
+        in.replay = 1; RUN(1) in.replay = 0;
+        for (i = 0; i < 2000; i++) { in.keys = i % 500 < 400 ? SX_UP : SX_R; studio_frame(&st, &in, &cv); }
+        in.keys = 0;
+        in.replay = 1; RUN(1) in.replay = 0;
+        if (st.tape.r.seconds < 30 || st.tape.r.pieces < 2) return 12;
+        if (!bug_save(&st, "Studio-X's own check") || !bug_unpack(st.last_bug, dir, sizeof(dir))) return 13;
+        for (round = 0; round < 2; round++) {
+            const char *why;
+            const SxGame *g = open_slot(k, 1, &why);
+            if (!g || !replay_read(&r, round ? dir : st.tape.r.dir)) return 14;
+            check_start(&c, g, CARD[1], &r);
+            while (!c.state) check_work(&c, micro, 1000000);
+            i = c.state;
+            check_free(&c);
+            close_slot(1);
+            if (i != CHECK_SAME) return 15;
+        }
+    }
+    if (!studio_open(&st, 0)) return 2;
     st.tab = TAB_COMPARE;
     RUN(90)
     place(&scale, &left, &topy);
@@ -293,7 +310,8 @@ static int self_check(void)
     if (scale >= 1 && !window_right(scale, left, topy)) return 5;
     studio_quit(&st);
     drop_cards();
-    if (GetFileAttributesA("sxtmp1") != INVALID_FILE_ATTRIBUTES || GetFileAttributesA("sxtmp2") != INVALID_FILE_ATTRIBUTES) return 9;
+    for (i = 1; i < SLOTS; i++) if (fs_is_dir(TMP[i])) return 9;
+    if (fs_is_dir(TAPE_DIR)) return 9;
     return 0;
 }
 
@@ -321,7 +339,8 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int how)
         return 1;
     }
     ow_win_show(&win, how);
-    host.open = open_slot; host.close = close_slot; host.us = micro; host.stamp = stamp;
+    host.open = open_slot; host.close = close_slot; host.us = micro; host.stamp = stamp; host.show = show_file;
+    memcpy(host.card, CARD, sizeof(CARD));
     find_games();
     studio_init(&st, &host);
     ow_win_audio_open(SX_AUDIO_RATE, sound, NULL);
@@ -340,7 +359,12 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int how)
         place(&scale, &left, &topy);
         read_input(&in, scale > 0, scale, left, topy);
         for (; due >= 1; due -= 1, n++) {
-            if (n) { in.restart = in.pause = in.picture = in.clip = in.dx = in.dy = in.wheel = 0; in.dropped = NULL; }
+            if (n) {
+                in.restart = in.pause = in.picture = in.clip = in.replay = in.bug = in.dx = in.dy = in.wheel = 0;
+                in.typed = 0;
+                in.enter = in.back = in.esc = 0;
+                in.dropped = NULL;
+            }
             studio_frame(&st, &in, &cv);
         }
         ow_win_end_frame(&win);

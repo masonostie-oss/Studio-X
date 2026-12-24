@@ -5,3 +5,6 @@ GAME_VERSION := $(shell sed -n 's/^.define VERSION "\(.*\)"/\1/p' $(SRC)/app/app
 GAME_FLAGS   := -std=gnu2x -DLIGHT_Q=8192
 FRONT_FLAGS  := -Dapp_scene=sx_voxel_scene
 FRONT        := $(SRC)/plat/ds/main.c
+# the tick goes through game.c too, for replays
+TICK_FLAGS   := -Dsim_step=sx_voxel_step
+TICK         := $(SRC)/core/stats.c

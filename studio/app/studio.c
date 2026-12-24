@@ -66,10 +66,20 @@ void studio_init(Studio *s, StudioHost *h)
     s->host = h;
     s->sound = 1;
     s->which = -1;
-    s->pair_i[0] = s->pair_i[1] = s->stress_i = -1;
+    s->pair_i[0] = s->pair_i[1] = s->stress_i = s->check_on = -1;
+    s->tape.us = h->us;
 }
 
 void studio_say(Studio *s, const char *t) { snprintf(s->toast, sizeof(s->toast), "%s", t); s->toast_ms = 4000; }
+
+int st_row(Studio *s, OwCanvas *c, int x, int y, int w, const char *name, const char *right, uint16_t col, int lit)
+{
+    int focused, hit = ow_ui_area(&s->ui, x, y, w, 19, &focused);
+    ow_fill(c, x, y, w, 19, lit ? GOOD : focused ? OW_RGB(12, 14, 18) : LINE);
+    st_text(c, x + 7, y + 6, name, INK);
+    if (right[0]) st_right(c, x + w - 7, y + 6, right, lit ? INK : col == GOOD ? OW_RGB(15, 29, 18) : col);
+    return hit;
+}
 
 /* ---------------------------------------------------------------- the budget bars */
 static int add_bar(StudioBar *bar, int n, const char *name, const char *unit, uint32_t used, uint32_t max, int kb, int est)
@@ -158,31 +168,59 @@ static void stop_clip(Studio *s)
     studio_say(s, b);
 }
 
+void studio_fresh(Studio *s)
+{
+    stop_clip(s);
+    s->paused = s->touching = s->nbar = 0;
+    s->snd_w = s->snd_r = 0;
+    peaks_clear(s);
+    tape_open(&s->tape, s->game, s->host->us);
+}
+void studio_end_replay(Studio *s)
+{
+    char b[80];
+    int own = s->tape.want < 0, secs;
+    if (!s->tape.want && !s->tape.recording) return;
+    secs = tape_stop(&s->tape);
+    s->replay_listed = 0;
+    if (secs > 0) snprintf(b, sizeof(b), "%s, %d:%02d. It's in the Replays tab.", own ? "You left the world, so the replay ended" : "Replay saved", secs / 60, secs % 60);
+    else snprintf(b, sizeof(b), secs ? "The replay could not be written. Is the disk full?" : "Nothing was recorded.");
+    studio_say(s, b);
+}
+static void close_game(Studio *s)
+{
+    stop_clip(s);
+    studio_end_replay(s);
+    worlds_forget(s);
+    scenes_leave(s);
+    scenes_forget(s);
+    replays_leave(s);
+    replays_forget(s);
+    check_free(&s->check);
+    scene_home(s);
+    tape_open(&s->tape, NULL, s->host->us);
+    if (s->game) s->host->close(0);
+    s->game = NULL;
+}
 int studio_open(Studio *s, int i)
 {
     static const SxInput NOTHING;
     const char *why = "The game could not be opened.";
-    stop_clip(s);
-    worlds_forget(s);
-    if (s->game) s->host->close(0);
-    s->game = NULL;
-    s->paused = s->touching = s->nbar = s->ntex = 0;
-    s->snd_w = s->snd_r = 0;
-    peaks_clear(s);
+    close_game(s);
+    s->ntex = 0;
     s->which = i;
     if (i >= 0 && i < s->host->n) s->game = s->host->open(i, 0, &why);
+    studio_fresh(s);
     if (!s->game) { s->problem = why; s->which = -1; return 0; }
     s->game->step(&NOTHING);                  /* past its start-up, so every tab has something to read */
     return 1;
 }
 void studio_quit(Studio *s)
 {
-    stop_clip(s);
     picker_leave(s);
     compare_leave(s);
-    worlds_forget(s);
-    if (s->game) s->host->close(0);
-    s->game = NULL;
+    close_game(s);
+    fs_drop_scratch(TAPE_DIR);
 }
 
 /* ---------------------------------------------------------------- the picker: a card a game, its versions as buttons */
@@ -330,16 +368,28 @@ int studio_sound(Studio *s, int16_t *out, int n)
     return play;
 }
 
+static void toggle_replay(Studio *s)
+{
+    char when[32];
+    if (s->tape.recording || s->tape.want) { studio_end_replay(s); return; }
+    if (!tape_can(s->game)) { studio_say(s, "This game can't record replays yet."); return; }
+    if (s->tape.too_big) { studio_say(s, "This world is too big to record (over 64 MB)."); return; }
+    s->host->stamp(when, sizeof(when));
+    tape_record(&s->tape, when);
+}
+
 static void preview(Studio *s, const StudioInput *in, OwCanvas *c)
 {
     static const char *const KEYS[][2] = {
         { "Arrows, WASD", "D-pad" }, { "Space  Shift", "A  B" }, { "R  F", "X  Y" }, { "Q  E", "L  R" },
-        { "Enter  Tab", "START  SELECT" }, { "Mouse", "Stylus" }, { "F5  F6", "Restart, pause" }, { "F9  F12", "Clip, picture" } };
+        { "Enter  Tab", "START  SELECT" }, { "Mouse", "Stylus" }, { "F5 F6 F7", "Restart, pause, replay" }, { "F8 F9 F12", "Bug, clip, picture" } };
     char a[120];
     int i, y = TOP_Y, x = PANEL_X + 10, w = PANEL_W - 20;
     uint16_t col;
     if (in->picture) take_picture(s);
     if (in->clip) toggle_clip(s);
+    if (in->replay) toggle_replay(s);
+    if (in->bug) bug_press(s);
     st_blit(c, SCREEN_X, TOP_Y, s->game->top, SX_W, SX_H);
     st_blit(c, SCREEN_X, BOTTOM_Y, s->game->bottom, SX_W, SX_H);
     s->nbar = st_measure(s->game, s->bar);
@@ -358,30 +408,42 @@ static void preview(Studio *s, const StudioInput *in, OwCanvas *c)
     ow_fill(c, x, y + 1, 3, 12, col);
     st_text(c, x + 9, y + 2, a, col);
 
-    y = TOP_Y + BODY_H - 144;
+    y = TOP_Y + BODY_H - 148;
     if (ow_ui_button(&s->ui, c, x, y, 70, 20, s->paused ? "Go on" : "Pause")) s->paused = !s->paused;
-    if (ow_ui_button(&s->ui, c, x + 75, y, 70, 20, "Restart") || in->restart) { if (!studio_open(s, s->which)) studio_say(s, s->problem); return; }
+    if (ow_ui_button(&s->ui, c, x + 75, y, 70, 20, "Restart") || in->restart) {
+        if (s->home) { if (scene_go(s, s->place_pick)) s->tab = TAB_SCENES; }        /* the scene again */
+        else if (!studio_open(s, s->which)) studio_say(s, s->problem);
+        return;
+    }
     if (ow_ui_button(&s->ui, c, x + 150, y, 60, 20, s->sound ? "Sound" : "Muted")) s->sound = !s->sound;
     if (ow_ui_button(&s->ui, c, x + 226, y, 70, 20, "Picture")) take_picture(s);
     if (s->clip) snprintf(a, sizeof(a), "Stop %d:%02d", clip_seconds(s->clip) / 60, clip_seconds(s->clip) % 60);
-    else snprintf(a, sizeof(a), "Record");
+    else snprintf(a, sizeof(a), "Clip");
     if (ow_ui_button_lit(&s->ui, c, x + 301, y, 84, 20, a, !!s->clip)) toggle_clip(s);
     if (ow_ui_button(&s->ui, c, x + 390, y, w - 390, 20, CAP_LAYOUT_NAME[s->layout])) {
         if (s->clip) studio_say(s, "Stop the clip first, then change its layout.");
         else s->layout = (s->layout + 1) % CAP_LAYOUTS;
     }
+    y += 24;
+    i = tape_seconds(&s->tape);
+    if (s->tape.recording) snprintf(a, sizeof(a), "Stop replay %d:%02d", i / 60, i % 60);
+    else snprintf(a, sizeof(a), s->tape.want ? "Open a world to start" : "Record replay");
+    if (ow_ui_button_lit(&s->ui, c, x, y, 145, 20, a, s->tape.recording || s->tape.want)) toggle_replay(s);
+    if (ow_ui_button(&s->ui, c, x + 150, y, 146, 20, "Report a bug")) bug_press(s);
+    if (s->home) {
+        if (ow_ui_button_lit(&s->ui, c, x + 301, y, w - 301, 20, "Back to your own worlds", 1)) { scene_home(s); return; }
+    } else if (s->last_bug[0] && s->host->show && ow_ui_button(&s->ui, c, x + 301, y, w - 301, 20, "Show the bug's file")) s->host->show(s->last_bug);
     y += 28;
     for (i = 0; i < 8; i++) {
-        st_text(c, x + i % 2 * 250, y + i / 2 * 12, KEYS[i][0], DIM);
-        st_text(c, x + i % 2 * 250 + 90, y + i / 2 * 12, KEYS[i][1], INK);
+        st_text(c, x + i % 2 * 230, y + i / 2 * 12, KEYS[i][0], DIM);
+        st_text(c, x + i % 2 * 230 + (i % 2 ? 84 : 90), y + i / 2 * 12, KEYS[i][1], INK);
     }
-    y += 56;
+    y += 55;
     ow_fill(c, x, y - 4, w, 1, LINE);
-    st_text(c, x, y + 1, "Counted from the game's own DSi code. Edges and colours are close to a DSi's,", DIM);
-    st_text(c, x, y + 12, s->game->stats->prog_measured ? "not exact. Memory is worked out on PC; Program is the real DSi build's size." :
-                          "not exact. Memory is worked out on PC, and Program is a rough estimate.", DIM);
-    st_text(c, x, y + 23, "Speed is a PC's, so the game's own fps reading means nothing here. Only your", DIM);
-    st_text(c, x, y + 34, "DSi can tell you that.", DIM);
+    st_text(c, x, y + 1, "Counted from the game's own DSi code, close to a DSi but not exact. Memory is", DIM);
+    st_text(c, x, y + 12, s->game->stats->prog_measured ? "worked out on PC; Program is the real DSi build's size. Speed and the game's own" :
+                          "worked out on PC, Program is a rough estimate. Speed and the game's own", DIM);
+    st_text(c, x, y + 23, "fps reading are a PC's: only your DSi can tell you that.", DIM);
 }
 
 /* ---------------------------------------------------------------- a frame */
@@ -391,28 +453,42 @@ static int over_bottom(const StudioInput *in, int sx)
 }
 void studio_frame(Studio *s, const StudioInput *in, OwCanvas *c)
 {
-    static const char *const TABS[TAB_COUNT] = { "Games", "Play", "Textures", "Stress test", "Before/after", "Worlds" };
-    static const int TAB_W[TAB_COUNT] = { 56, 50, 72, 88, 94, 62 };
+    static const char *const TABS[TAB_COUNT] = { "Games", "Play", "Scenes", "Replays", "Before/after", "Stress test", "Textures", "Worlds" };
+    static const int TAB_W[TAB_COUNT] = { 52, 44, 56, 62, 90, 84, 66, 56 };
+    static StudioInput still;
+    const StudioInput *real = in;
     OwUiInput u;
     char b[64];
     int i, x, was = s->tab;
 
+    if (s->ask) {                                        /* a text is being typed: all else holds still */
+        memset(&still, 0, sizeof(still));
+        still.ptr_x = still.ptr_y = -1;
+        in = &still;
+        s->keys_off = 1;
+    } else if (!in->keys) s->keys_off = 0;
     if (in->pause && s->tab == TAB_PLAY) s->paused = !s->paused;
     if (!in->ptr_down) s->touching = 0;
     else if (!s->ui.was_down) {                          /* a press that began on a bottom screen */
         if ((s->tab == TAB_PLAY || s->tab == TAB_COMPARE) && over_bottom(in, SCREEN_X)) s->touching = 1;
         else if (s->tab == TAB_COMPARE && over_bottom(in, SCREEN2_X)) s->touching = 2;
     }
-    if (s->game && s->tab == TAB_PLAY && !s->paused) {
+    if (s->game && s->tab == TAB_PLAY && !s->paused && !s->ask) {
         SxInput g;
-        g.keys = in->keys & ~(uint32_t)SX_TOUCH;
+        g.keys = s->keys_off ? 0 : in->keys & ~(uint32_t)SX_TOUCH;
         if (s->touching) g.keys |= SX_TOUCH;
         g.touch_x = in->ptr_x - SCREEN_X;
         g.touch_y = in->ptr_y - BOTTOM_Y;
         s->game->step(&g);
         after_step(s);
+        tape_frame(&s->tape);
+        if (s->tape.want < 0) studio_end_replay(s);
     }
-    if (in->dropped && in->dropped[0]) s->tab = TAB_WORLDS;
+    if (s->placing) scenes_work(s);
+    if (in->dropped && in->dropped[0] && s->host->n) {
+        if (!s->game && !studio_open(s, 0)) studio_say(s, s->problem);
+        else if (!replay_drop(s, in->dropped)) s->tab = TAB_WORLDS;
+    }
 
     memset(&u, 0, sizeof(u));
     u.ptr_down = in->ptr_down && !s->touching;
@@ -426,17 +502,21 @@ void studio_frame(Studio *s, const StudioInput *in, OwCanvas *c)
     for (i = 0, x = 70; i < TAB_COUNT; x += TAB_W[i++] + 3)
         if (ow_ui_button_lit(&s->ui, c, x, 1, TAB_W[i], 18, TABS[i], s->tab == i)) s->tab = i;
     if (s->game) {
-        snprintf(b, sizeof(b), "%.24s %.12s%s", s->game->info->name, s->game->info->version, s->paused ? "  PAUSED" : "");
+        snprintf(b, sizeof(b), "%.24s %.12s%s", s->game->info->name, s->game->info->version, s->paused && s->tab == TAB_PLAY ? "  PAUSED" : s->home ? "  practice" : "");
         st_right(c, c->w - 8, 5, b, INK);
     }
     if (s->tab != was) {
         if (was == TAB_PLAY) stop_clip(s);
         picker_leave(s);
         if (was == TAB_STRESS || was == TAB_COMPARE) compare_leave(s);
+        if (was == TAB_SCENES) scenes_leave(s);
+        if (was == TAB_REPLAYS) replays_leave(s);
         if (!s->game && s->tab != TAB_GAMES && s->host->n && !studio_open(s, 0)) studio_say(s, s->problem);
     }
     if (s->tab == TAB_GAMES || !s->game) { picker_tab(s, in, c); if (s->tab != TAB_GAMES) picker_leave(s); }
     else if (s->tab == TAB_PLAY) preview(s, in, c);
+    else if (s->tab == TAB_SCENES) scenes_tab(s, in, c);
+    else if (s->tab == TAB_REPLAYS) replays_tab(s, in, c);
     else if (s->tab == TAB_TEXTURES) textures_tab(s, in, c);
     else if (s->tab == TAB_STRESS) stress_tab(s, in, c);
     else if (s->tab == TAB_COMPARE) compare_tab(s, in, c);
@@ -448,4 +528,5 @@ void studio_frame(Studio *s, const StudioInput *in, OwCanvas *c)
         st_text(c, (c->w - w) / 2 + 8, c->h - 20, s->toast, INK);
     }
     ow_ui_end(&s->ui);
+    if (real != in) ask_box(s, real, c);
 }

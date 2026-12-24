@@ -1,18 +1,36 @@
-/* Voxel X in Studio-X: its name, its own meters, its pictures, its stress scenes and its saved worlds. The game itself is
- * built from its repo unchanged; this file only reads, but for the stress scenes, which run on a scratch copy.
+/* Voxel X in Studio-X: its name, its own meters, its pictures, its stress scenes, replays, scenes to jump to and its saved
+ * worlds. The game itself is built from its repo unchanged; this file only reads, but for scenes and replays, which run on
+ * a scratch copy, and the save a recording starts from, which is the game's own.
  * SPDX-License-Identifier: MIT */
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <direct.h>
+#define MAKE_DIR(p) _mkdir(p)
+#else
+#include <sys/stat.h>
+#define MAKE_DIR(p) mkdir(p, 0777)
+#endif
 #include "app/app.h"                          /* Voxel X's */
+#include "core/sim_int.h"
 #include "sx_int.h"
 
 /* plat/ds/main.c is built with app_scene renamed to this, so the world it draws can be read without asking twice */
 static World *world;
 static int in_game;
+/* the game's own save and how it hears that edited land is leaving memory, as it set them when it opened its first world */
+static Save *app_save;
+static void (*app_leaving)(void *, const Column *);
 void sx_voxel_scene(Scene *s);
-void sx_voxel_scene(Scene *s) { app_scene(s); if (s->w) world = s->w; in_game = s->draw3d; }
+void sx_voxel_scene(Scene *s)
+{
+    app_scene(s);
+    if (s->w) world = s->w;
+    in_game = s->draw3d;
+    if (in_game && world->save && !app_save) { app_save = world->save; app_leaving = world->checkpoint; }
+}
 
 static int meter(int i, SxMeter *m)
 {
@@ -84,19 +102,23 @@ static void stand(Sim *s, fx32 x, fx32 y, fx32 z)
 
 /* from the title into any world, with the buttons, in a fixed shuffle, so a new menu layout doesn't matter; then the
  * world is made over from one seed, so every version is tested on the same land */
-static int enter(int frame, SxInput *in)
+static int into(int frame, SxInput *in)
 {
     static uint32_t r;
-    static int downs, t, ready;
-    if (!frame) { r = 7; downs = t = ready = 0; }
-    if (!in_game || !world) {
-        ready = 0;
-        if (t == 0) { r = r * 1103515245u + 12345u; downs = (int)(r >> 16 & 7); }
-        if (t < downs * 5) in->keys = t % 5 < 2 ? SX_DOWN : 0;
-        else in->keys = t < downs * 5 + 3 ? ((r >> 20 & 7) > 1 ? SX_A : r >> 20 & 1 ? SX_START : SX_B) : 0;
-        if (++t > downs * 5 + 16) t = 0;
-        return frame < 20000;
-    }
+    static int downs, t;
+    if (!frame) { r = 7; downs = t = 0; }
+    if (in_game && world) return 0;
+    if (t == 0) { r = r * 1103515245u + 12345u; downs = (int)(r >> 16 & 7); }
+    if (t < downs * 5) in->keys = t % 5 < 2 ? SX_DOWN : 0;
+    else in->keys = t < downs * 5 + 3 ? ((r >> 20 & 7) > 1 ? SX_A : r >> 20 & 1 ? SX_START : SX_B) : 0;
+    if (++t > downs * 5 + 16) t = 0;
+    return 1;
+}
+static int enter(int frame, SxInput *in)
+{
+    static int ready;
+    if (!frame) ready = 0;
+    if (into(frame, in)) { ready = 0; return frame < 20000; }
     if (!ready++) {
         int gen = GEN_VERSION < 6 ? GEN_VERSION : 6;     /* 6: the land of 0.9.5 to 1.x, the same in all of them */
         world_reset(world, STRESS_SEED, NULL);
@@ -192,6 +214,442 @@ static int scene(int i, int frame, SxInput *in)
     return 2;
 }
 
+/* ---------------------------------------------------------------- replays
+ * core/stats.c is built with sim_step renamed to sx_voxel_step, so every tick the player makes passes here. A step is that
+ * tick's SimIn. Recipes and creative items are kept by name, since their numbers move when a version adds some */
+#define STEP 20
+static int open_now;                          /* while steps are given: what the Sim has open, hidden from the menus */
+
+static uint32_t name_sum(uint32_t h, const char *t)
+{
+    for (; t && *t; t++) h = (h ^ (uint8_t)*t) * 16777619u;
+    return (h ^ '|') * 16777619u;
+}
+static uint32_t recipe_sum(int r)
+{
+    const Recipe *q = &RECIPES[r];
+    uint32_t h = name_sum(2166136261u, item_id_name(q->out)) + q->nout;
+    int i;
+    for (i = 0; i < RECIPE_IN; i++) if (q->n[i]) h = name_sum(h, item_id_name(q->in[i])) + q->n[i];
+    return h;
+}
+static void put_step(uint8_t o[STEP], const SimIn *in)
+{
+    uint32_t key = 0;
+    o[0] = (uint8_t)in->fwd; o[1] = (uint8_t)in->strafe; o[2] = in->jump; o[3] = in->down;
+    o[4] = in->held; o[5] = in->press; o[6] = in->sel; o[7] = !!in->craft;
+    ow_w16(o + 8, in->yaw); ow_w16(o + 10, (uint16_t)in->pitch);
+    o[12] = in->op; o[13] = in->a; o[14] = in->b; o[15] = 0;
+    if (in->craft && in->craft <= RECIPE_N) key = recipe_sum(in->craft - 1);
+    else if (in->op == OP_PICK) key = name_sum(1, item_id_name((item_t)(in->a | in->b << 8)));
+    ow_w32(o + 16, key);
+}
+static void get_step(const uint8_t o[STEP], SimIn *in)
+{
+    uint32_t key = ow_r32(o + 16);
+    int i;
+    memset(in, 0, sizeof(*in));
+    in->fwd = (int8_t)o[0]; in->strafe = (int8_t)o[1]; in->jump = o[2]; in->down = o[3];
+    in->held = o[4]; in->press = o[5]; in->sel = o[6];
+    in->yaw = (uint16_t)ow_r16(o + 8); in->pitch = (int16_t)ow_r16(o + 10);
+    in->op = o[12]; in->a = o[13]; in->b = o[14];
+    if (o[7]) for (i = 0; i < RECIPE_N && i < 255; i++) if (recipe_sum(i) == key) { in->craft = (uint8_t)(i + 1); break; }
+    if (in->op == OP_PICK) for (i = 1; i < I_END; i++) if (item_info((item_t)i) && name_sum(1, item_id_name((item_t)i)) == key) {
+        in->a = (uint8_t)i; in->b = (uint8_t)(i >> 8);
+        break;
+    }
+}
+
+uint32_t sx_voxel_step(World *w, Sim *s, const SimIn *in);
+uint32_t sx_voxel_step(World *w, Sim *s, const SimIn *in)
+{
+    static const uint32_t OPENS = SIM_EV_OPEN_TABLE | SIM_EV_OPEN_CHEST | SIM_EV_OPEN_FURNACE | SIM_EV_OPEN_SIGN;
+    uint8_t b[STEP];
+    uint32_t ev;
+    static SimIn again;
+    static int stalled;
+    if (sx_mode() != SX_GIVE) {
+        ev = sim_step(w, s, in);
+        if (sx_mode() == SX_TAKE && !(ev & SIM_EV_STALL)) { put_step(b, in); sx_took(b, s->ticks); }
+        return ev;
+    }
+    if (!stalled) {
+        const uint8_t *q = sx_next();
+        if (!q) { s->snd_n = 0; return 0; }              /* nothing to play: the world waits, and last tick's sounds are over */
+        get_step(q, &again);
+    }
+    s->open = (uint8_t)open_now;
+    ev = sim_step(w, s, &again);
+    open_now = s->open;
+    s->open = OPEN_NONE;                                 /* or the game would show its chest screen, and stop */
+    stalled = !!(ev & SIM_EV_STALL);
+    if (!stalled) sx_took(NULL, 0);
+    return ev & ~OPENS;
+}
+static int run(const uint8_t *step)
+{
+    Sim *s = app_sim();
+    SimIn in;
+    uint32_t ev;
+    get_step(step, &in);
+    world_set_center(world, floor_shift(fx_floor(s->pl.x), 4), floor_shift(fx_floor(s->pl.z), 4));
+    while (world_stream(world, 1)) ;
+    s->open = (uint8_t)open_now;
+    ev = sim_step(world, s, &in);
+    open_now = s->open;
+    s->open = OPEN_NONE;
+    if (ev & SIM_EV_STALL) return 0;
+    sx_took(NULL, 0);
+    return 1;
+}
+
+/* what a player would notice. Blocks, items and creatures count by name or place, never by numbers a version may move */
+enum { F_X, F_Y, F_Z, F_HEALTH, F_HUNGER, F_ITEMS, F_WHICH, F_MOBS, F_WHERE, F_BLOCKS, F_TIME, F_WEATHER };
+static const SxFact FACTS[] = { { "Where you are, east", SX_FINE }, { "Height", SX_FINE }, { "Where you are, south", SX_FINE },
+    { "Health", SX_NUMBER }, { "Hunger", SX_NUMBER }, { "Items you carry", SX_NUMBER }, { "Which items", SX_SAME },
+    { "Creatures", SX_NUMBER }, { "What creatures do", SX_SAME }, { "Blocks near you", SX_SAME }, { "Time of day", SX_NUMBER },
+    { "Weather", SX_NUMBER }, { NULL, 0 } };
+static void look(int32_t v[SX_FACTS])
+{
+    static uint32_t sum[STATE_MAX];
+    const Sim *s = app_sim();
+    uint32_t h = 1;
+    int32_t cx = fx_floor(s->pl.x) & ~15, cz = fx_floor(s->pl.z) & ~15;
+    int i, x, y, z;
+    v[F_X] = s->pl.x; v[F_Y] = s->pl.y; v[F_Z] = s->pl.z;
+    v[F_HEALTH] = s->health; v[F_HUNGER] = s->food;
+    for (i = 0; i < INV_N + ARMOR_N; i++) {
+        const Slot *k = i < INV_N ? &s->inv.s[i] : &s->armor[i - INV_N];
+        h = h * 31 + (k->count ? name_sum((uint32_t)i, item_id_name(k->item)) + k->count + k->used * 256u : 0);
+        v[F_ITEMS] += k->count;
+    }
+    v[F_WHICH] = (int32_t)h;
+    for (h = 0, i = 0; i < MOB_MAX; i++) if (s->mob[i].health) {        /* whatever order they are kept in */
+        const Mob *m = &s->mob[i];
+        uint32_t k = (((m->kind * 31u + (uint32_t)m->b.x) * 31 + (uint32_t)m->b.y) * 31 + (uint32_t)m->b.z) * 31 + m->health;
+        h += (k ^ k >> 15) * 2654435761u;
+        v[F_MOBS]++;
+    }
+    v[F_WHERE] = (int32_t)h;
+    if (!sum[1]) for (i = 1; i < STATE_MAX && BLOCKS[i].id_name; i++) sum[i] = name_sum(name_sum(2166136261u, BLOCKS[i].id_name), BLOCKS[i].props) | 1;
+    for (h = 1, z = -16; z < 32; z++) for (x = -16; x < 32; x++) {
+        if (!world_column(world, (cx + x) >> 4, (cz + z) >> 4)) continue;
+        for (y = 0; y < WORLD_H; y++) h = h * 31 + sum[world_get(world, cx + x, y, cz + z)];
+    }
+    v[F_BLOCKS] = (int32_t)h;
+    v[F_TIME] = (int32_t)(s->time % DAY_TICKS);
+    v[F_WEATHER] = s->raining + s->thundering;
+}
+
+static int busy(void)
+{
+    const Sim *s = app_sim();
+    return s->digging || s->open != OPEN_NONE || s->portal || s->port_build || s->bolt;
+}
+static const char *save_now(uint8_t x[SX_EXTRA])
+{
+    const Sim *s = app_sim();
+    if (!in_game || !world || !app_save || world->save != app_save || app_save->readonly) return NULL;
+    app_suspend();                                       /* as when the lid is shut */
+    if (app_save->unsafe || !app_save->has_player || app_save->dir[0] == 0) return NULL;
+    memset(x, 0, SX_EXTRA);                              /* what the save leaves out because nobody would miss it */
+    x[0] = 1;
+    x[1] = s->pl.flying; x[2] = s->pl.on_ground; x[3] = s->pl.in_water;
+    ow_w32(x + 4, s->ticks);
+    ow_w32(x + 8, (uint32_t)s->pl.vx); ow_w32(x + 12, (uint32_t)s->pl.vy); ow_w32(x + 16, (uint32_t)s->pl.vz);
+    x[20] = (uint8_t)s->break_wait; x[21] = (uint8_t)s->place_wait;
+    return app_save->dir;
+}
+static void carry_on(const Save *from, const uint8_t x[SX_EXTRA])
+{
+    Sim *s = app_sim();
+    *s = from->sim;
+    s->creative = from->meta.creative;
+#if DATA_VERSION >= 20
+    s->limited = from->meta.limited;                     /* as the app sets it when it opens a world */
+#endif
+    s->open = OPEN_NONE;
+    open_now = OPEN_NONE;
+    if (x[0] != 1) return;
+    s->pl.flying = x[1]; s->pl.on_ground = x[2]; s->pl.in_water = x[3];
+    s->ticks = ow_r32(x + 4);
+    s->pl.vx = (fx32)ow_r32(x + 8); s->pl.vy = (fx32)ow_r32(x + 12); s->pl.vz = (fx32)ow_r32(x + 16);
+    s->break_wait = (int8_t)x[20]; s->place_wait = (int8_t)x[21];
+}
+/* what a save leaves out and only the player's own game has: how far this cart ride has come, the last lightning, the notes in
+ * the air. It goes on, so recording never shows */
+static void keep_own(Sim *s, const Sim *was)
+{
+    memcpy(s->note_fx, was->note_fx, sizeof(s->note_fx)); s->note_n = was->note_n;
+    memcpy(s->snd, was->snd, sizeof(s->snd)); s->snd_n = was->snd_n;
+    memcpy(s->ach, was->ach, sizeof(s->ach)); s->ach_n = was->ach_n;
+    memcpy(s->rs_burn, was->rs_burn, sizeof(s->rs_burn)); s->rs_burn_n = was->rs_burn_n;
+    s->snd_walk = was->snd_walk;
+    s->ach_cart = was->ach_cart; s->ach_pig = was->ach_pig; s->ach_pig_top = was->ach_pig_top;
+    s->ach_cart_x = was->ach_cart_x; s->ach_cart_z = was->ach_cart_z;
+    s->bolt = was->bolt; s->bolt_x = was->bolt_x; s->bolt_y = was->bolt_y; s->bolt_z = was->bolt_z;
+    s->sprinting = was->sprinting;
+}
+static int start_from(const char *dir, const uint8_t x[SX_EXTRA], int how)
+{
+    static Save *copy;
+    static Sim was;
+    if (!world || !app_save) return 0;
+    if (how == SX_GO_ON) {                               /* the land in memory is what was just saved; only the rest is read back */
+        if (!copy && !(copy = (Save *)calloc(1, sizeof(Save)))) return 0;
+        if (!save_open(copy, dir) || !copy->has_player || copy->sim.time != app_sim()->time) return 0;
+        was = *app_sim();
+        carry_on(copy, x);
+        keep_own(app_sim(), &was);
+        return 1;
+    }
+    if (!save_open(app_save, dir) || !app_save->has_player) return 0;
+    world_reset(world, app_save->meta.seed, app_save);
+    world->checkpoint = app_leaving;
+    carry_on(app_save, x);
+    world_set_center(world, floor_shift(fx_floor(app_sim()->pl.x), 4), floor_shift(fx_floor(app_sim()->pl.z), 4));
+    while (world_stream(world, 1)) ;
+    return 1;
+}
+
+/* ---------------------------------------------------------------- jump to a scene
+ * A new world on the scratch card, saved like any other, so a recording can start from it. Lists are by name, and what a
+ * version doesn't have is left out or said */
+enum { C_PLACE, C_TIME, C_WEATHER, C_MODE, C_KIT, C_MOB, C_COUNT };
+static const char *const PLACE[] = { "Plains", "Forest", "Desert", "Rainforest", "Swamp", "Savanna", "Pine forest", "Snow", "Beach", "River",
+                                     "High in the air", "In a cave", "The Ashlands", NULL };
+static const int16_t PLACE_BIOME[] = { BIOME_PLAINS, BIOME_FOREST, BIOME_DESERT, BIOME_RAINFOREST, BIOME_SWAMP, BIOME_SAVANNA, BIOME_TAIGA,
+                                       BIOME_TUNDRA, BIOME_BEACH, BIOME_RIVER, BIOME_PLAINS, BIOME_PLAINS, -1 };
+enum { P_AIR = 10, P_CAVE, P_ASH };
+static const char *const TIME[] = { "Morning", "Noon", "Sunset", "Midnight", NULL };
+static const uint16_t TIME_AT[] = { 1000, 6000, 12500, 18000 };
+static const char *const WEATHER[] = { "Clear", "Rain", "Thunderstorm", NULL };
+static const char *const MODE[] = { "Survival", "Creative", NULL };
+static const char *const COUNT_NAME[] = { "1", "3", "8", "24", NULL };
+static const uint8_t COUNT_IS[] = { 1, 3, 8, 24 };
+/* name count, in the hotbar first; a piece of armor is worn */
+static const struct { const char *name, *items; } KIT[] = {
+    { "Nothing", "" },
+    { "Tools and food", "stone_pickaxe 1 stone_axe 1 stone_shovel 1 stone_sword 1 torch 32 cooked_porkchop 8 bread 8 crafting_table 1 furnace 1 coal 16" },
+    { "Fighting gear", "diamond_sword 1 bow 1 arrow 64 cooked_porkchop 16 golden_apple 2 iron_helmet 1 iron_chestplate 1 iron_leggings 1 iron_boots 1" },
+    { "Building blocks", "cobblestone 64 oak_planks 64 glass 64 bricks 64 sandstone 64 torch 64 oak_door 4 ladder 32 oak_fence 32 white_wool 64 painting 16" },
+    { "Spark dust kit", "redstone 64 redstone_torch 32 repeater 32 piston 16 sticky_piston 16 lever 16 stone_button 16 redstone_lamp 16 note_block 8 dispenser 4 rail 64 powered_rail 32 minecart 1 tnt 16 flint_and_steel 1" },
+    { "Farm and fishing", "diamond_hoe 1 wheat_seeds 64 bone_meal 64 water_bucket 1 fishing_rod 1 oak_sapling 16 shears 1 bucket 1 boat 1" } };
+#define KITS ((int)(sizeof(KIT) / sizeof(KIT[0])))
+static const char *kit_name[KITS + 1], *mob_list[MOB_KINDS + 4];
+enum { M_NONE, M_ANIMALS, M_MONSTERS, M_FIRST };
+static const SxChoice *choices(void)
+{
+    static const SxChoice C[] = { { "Place", PLACE }, { "Time", TIME }, { "Weather", WEATHER }, { "Mode", MODE }, { "You carry", kit_name },
+                                  { "Creatures", mob_list }, { "How many", COUNT_NAME }, { NULL, NULL } };
+    int i;
+    for (i = 0; i < KITS; i++) kit_name[i] = KIT[i].name;
+    mob_list[M_NONE] = "None added"; mob_list[M_ANIMALS] = "Farm animals"; mob_list[M_MONSTERS] = "Night monsters";
+    for (i = 0; i < MOB_KINDS; i++) mob_list[M_FIRST + i] = mob_name(i);
+    return C;
+}
+
+static const char *const READY[] = {
+    "Storm at night, monsters|Place=Plains|Time=Midnight|Weather=Thunderstorm|You carry=Fighting gear|Creatures=Night monsters|How many=8",
+    "Farm in the sun|Place=Plains|Time=Noon|You carry=Farm and fishing|Creatures=Farm animals|How many=8",
+    "Spark dust workshop|Place=Desert|Time=Noon|Mode=Creative|You carry=Spark dust kit",
+    "Cave with torches|Place=In a cave|Time=Noon|You carry=Tools and food|Creatures=Night monsters|How many=3",
+    "Building by the sea|Place=Beach|Time=Morning|Mode=Creative|You carry=Building blocks",
+    "Down in the Ashlands|Place=The Ashlands|Time=Noon|You carry=Fighting gear", NULL };
+#define SCENE_SEED 4711u
+/* the k-th step of a walk round and round, outwards from the middle */
+static void spiral(int k, int32_t *x, int32_t *z)
+{
+    int ring = 0, side, a;
+    while (k >= (ring ? ring * 8 : 1)) k -= ring ? ring * 8 : 1, ring++;
+    side = ring ? k / (ring * 2) : 0;
+    a = ring ? k % (ring * 2) - ring : 0;
+    *x = side == 0 ? a : side == 1 ? ring : side == 2 ? -a : -ring;
+    *z = side == 0 ? -ring : side == 1 ? a : side == 2 ? ring : -a;
+}
+/* the middle of a stretch of one biome, the nearest to the start: 0 = none near */
+static int find_biome(int want, int32_t *x, int32_t *z)
+{
+    int k, r = want == BIOME_RIVER || want == BIOME_BEACH ? 3 : 14;
+    for (k = 0; k < 60000; k++) {
+        int32_t cx, cz;
+        spiral(k, &cx, &cz);
+        cx = cx * 32 + 8; cz = cz * 32 + 8;
+        if (gen_biome_at(SCENE_SEED, GEN_VERSION, cx, cz) != want || gen_biome_at(SCENE_SEED, GEN_VERSION, cx + r, cz) != want
+            || gen_biome_at(SCENE_SEED, GEN_VERSION, cx - r, cz) != want || gen_biome_at(SCENE_SEED, GEN_VERSION, cx, cz + r) != want
+            || gen_biome_at(SCENE_SEED, GEN_VERSION, cx, cz - r) != want) continue;
+        *x = cx; *z = cz;
+        return 1;
+    }
+    return 0;
+}
+static int solid(int32_t x, int y, int32_t z) { return BLOCKS[world_get(world, x, y, z)].solid; }
+static int room(int32_t x, int y, int32_t z)
+{
+    return world_get(world, x, y, z) == B_AIR && world_get(world, x, y + 1, z) == B_AIR;
+}
+/* the floor to stand on at x, z: the top, or under a roof the nearest below from */
+static int floor_at(int32_t x, int32_t z, int from, int under)
+{
+    int y;
+    for (y = from; y > 5; y--) if (solid(x, y - 1, z) && !BLOCKS[world_get(world, x, y, z)].solid && (!under || room(x, y, z))) return y;
+    return -1;
+}
+static void give_kit(Sim *s, const char *t)
+{
+    char name[40];
+    int n, used, at = 0;
+    while (sscanf(t, "%39s %d%n", name, &n, &used) == 2) {
+        int id = item_from_name(name);
+        const ItemInfo *q = id < 0 ? NULL : item_info((item_t)id);
+        t += used;
+        if (!q) continue;                                /* not in this version */
+        if (q->tool == TOOL_ARMOR && q->tier < ARMOR_N) { s->armor[q->tier].item = (item_t)id; s->armor[q->tier].count = 1; continue; }
+        if (at < INV_N) { s->inv.s[at].item = (item_t)id; s->inv.s[at].count = (uint8_t)(n > q->stack ? q->stack : n); at++; }
+    }
+}
+static int kind_of(int pick, int i)
+{
+    static const uint8_t FARM[4] = { MOB_COW, MOB_SHEEP, MOB_PIG, MOB_CHICKEN }, NIGHT[4] = { MOB_ZOMBIE, MOB_SKELETON, MOB_CREEPER, MOB_SPIDER };
+    return pick == M_ANIMALS ? FARM[i % 4] : pick == M_MONSTERS ? NIGHT[i % 4] : pick - M_FIRST;
+}
+static int32_t asked[2];                      /* the middle of the place that was picked */
+static int mobs_put;
+/* round the player, from a few blocks off outwards, each on ground it fits on */
+static void put_mobs(Sim *s, int pick, int count, int32_t x, int y, int32_t z, int under)
+{
+    int k, i, want = COUNT_IS[count];
+    mobs_put = 0;
+    if (pick == M_NONE) return;
+    for (k = 0; k < 220 && mobs_put < want; k++) {
+        static const int8_t D[8][2] = { { 0, 1 }, { 1, 1 }, { -1, 1 }, { 1, 0 }, { -1, 0 }, { 1, -1 }, { -1, -1 }, { 0, -1 } };
+        int r = 3 + k / 8, kind = kind_of(pick, mobs_put), wet = kind == MOB_SQUID || kind == MOB_BOAT;
+        int32_t mx = x + D[k % 8][0] * r + (k * 7 % 3) - 1, mz = z + D[k % 8][1] * r + (k * 5 % 3) - 1;
+        int my = floor_at(mx, mz, under ? y + 3 : WORLD_H - 1, under);
+        if (kind == MOB_GHAST) my = my < 0 ? -1 : my + 8;
+        if (wet) for (my = WORLD_H - 1; my > 0 && BLOCKS[world_get(world, mx, my, mz)].liquid != LIQ_WATER; my--) if (solid(mx, my, mz)) { my = 0; break; }
+        if (my <= 0 || (under && (my > y + 3 || my < y - 3))) continue;
+        if (!mob_add(s, kind, mx, my, mz)) break;
+        mobs_put++;
+    }
+    for (i = 0; i < MOB_MAX; i++) if (s->mob[i].health) s->mob[i].b.yaw = (uint16_t)(i * 9000);
+}
+static void worlds_folder(char *out, size_t n)
+{
+    char *e;
+    snprintf(out, n, "%s", app_save->dir);
+    e = strrchr(out, '/');
+    if (e) *e = 0;
+}
+static int place(const int *pick, int frame, SxInput *in)
+{
+    static int stage, since;
+    static int32_t x, z;
+    static int made;
+    Sim *s = app_sim();
+    int y = -1, i, k, under = pick[C_PLACE] >= P_CAVE;
+    if (!frame) stage = since = 0;
+    if (!stage) {
+        char dir[SAVE_PATH_MAX + 16];
+        WorldMeta m;
+        if (into(frame, in)) return frame < 20000 ? 1 : -1;
+        x = 8; z = 8;
+        if (PLACE_BIOME[pick[C_PLACE]] >= 0 && !find_biome(PLACE_BIOME[pick[C_PLACE]], &x, &z)) return -1;
+        if (pick[C_PLACE] == P_ASH) { x = NETHER_MID + 8; z = 8; }
+        asked[0] = x; asked[1] = z;
+        if (!app_save) return -1;
+        worlds_folder(dir, SAVE_PATH_MAX);
+        sprintf(dir + strlen(dir), "/scene%d", ++made % 1000);
+        memset(&m, 0, sizeof(m));
+        m.seed = SCENE_SEED;
+        m.creative = (uint8_t)(pick[C_MODE] == 1);
+        m.gen_version = GEN_VERSION;
+        strcpy(m.name, "Scene");
+        MAKE_DIR(dir);
+        if (!save_create(app_save, dir, &m)) return -1;
+        world_reset(world, m.seed, app_save);
+        world->checkpoint = app_leaving;
+        sim_init(s, m.creative);
+        s->pl.flying = 1;
+        stand(s, FXI(x) + 2048, FXI(110), FXI(z) + 2048);
+        s->spawn_x = x; s->spawn_y = 100; s->spawn_z = z;
+        open_now = OPEN_NONE;
+        stage = 1;
+    }
+    if (stage == 1) {                                     /* the land first, and somewhere to stand on it */
+        int32_t bx = 0, bz = 0;
+        int best = -1;
+        world_set_center(world, floor_shift(x, 4), floor_shift(z, 4));
+        while (world_stream(world, 1)) ;
+        for (k = 0; k < 25 * 25 && best < 0; k++) {
+            int32_t tx, tz;
+            spiral(k, &tx, &tz);
+            tx += x; tz += z;
+            if (!under) {
+                i = floor_at(tx, tz, WORLD_H - 1, 0);
+                if (i > 0 && !BLOCKS[world_get(world, tx, i, tz)].liquid) { best = i; bx = tx; bz = tz; }
+                continue;
+            }
+            for (y = pick[C_PLACE] == P_CAVE ? 50 : 100; y > 8 && best < 0; y--) {
+                int open = 0;
+                if (!room(tx, y, tz) || !solid(tx, y - 1, tz)) continue;
+                for (i = 0; i < 49; i++) open += room(tx + i % 7 - 3, y, tz + i / 7 - 3);
+                if (open > 30) { best = y; bx = tx; bz = tz; }
+            }
+        }
+        if (best < 0) {                                   /* none here: a cave further on */
+            if (!under || ++since > 60) return -1;
+            x += 24;
+            return 1;
+        }
+        x = bx; z = bz; y = best;
+        s->pl.flying = 0;
+        stand(s, FXI(x) + 2048, FXI(y), FXI(z) + 2048);
+        s->pl.yaw = 0; s->pl.pitch = 0;
+        s->spawn_x = x; s->spawn_y = y; s->spawn_z = z;
+        s->time = TIME_AT[pick[C_TIME]];
+        weather_set(world, s, pick[C_WEATHER] > 0, pick[C_WEATHER] > 1);
+        s->rain_end = s->thunder_end = s->time + 24000;
+        give_kit(s, KIT[pick[C_KIT]].items);
+        memset(s->mob, 0, sizeof(s->mob));
+        put_mobs(s, pick[C_MOB], pick[C_COUNT], x, y, z, under);
+        if (pick[C_PLACE] == P_AIR) {
+            s->pl.flying = s->creative;
+            stand(s, FXI(x) + 2048, FXI(y + 40 < WORLD_H - 3 ? y + 40 : WORLD_H - 3), FXI(z) + 2048);
+            s->pl.pitch = -5000;
+        }
+        world_set_center(world, floor_shift(x, 4), floor_shift(z, 4));
+        while (world_stream(world, 1)) ;
+        stage = 2;
+        since = frame;
+        app_suspend();
+        return 0;
+    }
+    return 0;
+}
+static int place_right(const int *pick, char *why, int n)
+{
+    const Sim *s = app_sim();
+    int32_t x = fx_floor(s->pl.x), z = fx_floor(s->pl.z), t = (int32_t)(s->time % DAY_TICKS) - TIME_AT[pick[C_TIME]];
+    int i, k, biome = PLACE_BIOME[pick[C_PLACE]];
+    const char *bad = NULL;
+    if (!in_game || world->save != app_save || !app_save->has_player) bad = "it is not in the world";
+    else if (t < 0 || t > 200) bad = "the time is wrong";
+    else if (s->raining != (pick[C_WEATHER] > 0) || s->thundering != (pick[C_WEATHER] > 1)) bad = "the weather is wrong";
+    else if (s->creative != (pick[C_MODE] == 1)) bad = "the mode is wrong";
+    else if (IN_NETHER(x) != (pick[C_PLACE] == P_ASH)) bad = "the place is wrong";
+    else if (biome >= 0 && pick[C_PLACE] < P_AIR && gen_biome_at(world->seed, world->gen, asked[0], asked[1]) != biome) bad = "the place is wrong";
+    else if (pick[C_PLACE] == P_CAVE && world_light(world, x, fx_floor(s->pl.y) + 1, z) >> 4) bad = "it is not under ground";
+    else if (pick[C_KIT] && !s->inv.s[0].count) bad = "you carry nothing";
+    else if (mobs_put < (pick[C_MOB] ? COUNT_IS[pick[C_COUNT]] : 0)) {
+        for (i = k = 0; i < MOB_MAX; i++) k += s->mob[i].health > 0;
+        snprintf(why, (size_t)n, "only %d of %d creatures fit there", mobs_put, COUNT_IS[pick[C_COUNT]]);
+        return 0;
+    }
+    if (bad) snprintf(why, (size_t)n, "%s", bad);
+    return !bad;
+}
+
 /* ---------------------------------------------------------------- saved worlds: read only */
 static Save *save;
 static int save_ok;
@@ -227,7 +685,7 @@ static int world_open(const char *path, SxWorld *w)
     const char *slash = strrchr(path, '/');
     int n = 0, i;
     save_ok = 0;
-    if (!save && !(save = (Save *)malloc(sizeof(Save)))) return 0;
+    if (!save && !(save = (Save *)calloc(1, sizeof(Save)))) return 0;
     if (!save_open(save, path)) return 0;
     save_ok = 1;
     s = &save->sim;
@@ -289,5 +747,7 @@ static int world_tile(int32_t tx, int32_t tz, uint16_t px[256])
 const SxGameInfo sx_info = {
     .name = "Voxel X", .version = SX_GAME_VERSION, .about = "Dig, build and survive", .cover = 100,
     .meter = meter, .tex_count = tex_count, .tex_get = tex_get, .scene_names = SCENES, .scene = scene,
-    .world_list = world_list, .world_open = world_open, .world_tile = world_tile, .world_close = world_close
+    .world_list = world_list, .world_open = world_open, .world_tile = world_tile, .world_close = world_close,
+    .step_bytes = STEP, .steps_a_second = 20, .facts = FACTS, .look = look, .run = run, .into = into, .busy = busy,
+    .save_now = save_now, .start_from = start_from, .choices = choices, .place = place, .place_right = place_right, .ready = READY
 };

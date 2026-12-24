@@ -1,5 +1,5 @@
 # Studio-X.exe and the games it opens.
-#   make test       the stand-in DSi and the app's screens, checked without a window
+#   make test       the stand-in DSi, the app's screens, scenes, replays and bugs, checked without a window
 #   make windows    build/Studio-X.exe and build/games/*.dll (MinGW, 32-bit, so sizes match the DSi's)
 #   make shots      pictures of the app's own screens, in build/shots
 # LIBS lists what to build, one word each: library=game:checkout[:size of the real DSi program in bytes]. game is a folder
@@ -12,8 +12,8 @@ SSE      := -msse2 -mfpmath=sse -ffp-contract=off
 WARN     := -Wall -Wextra
 TOOLF    := -std=c99 $(WARN) -O2 $(SSE) -I$(OWDIR)
 
-APP_SRC  := $(filter-out app/win_main.c,$(wildcard app/*.c)) $(OWDIR)/ow_canvas.c $(OWDIR)/ow_ui.c
-APP_H    := $(wildcard app/*.h) sx_api.h $(OWDIR)/ow_canvas.h $(OWDIR)/ow_ui.h
+APP_SRC  := $(filter-out app/win_main.c,$(wildcard app/*.c)) $(addprefix $(OWDIR)/,ow_canvas.c ow_ui.c ow_kv.c ow_replay.c ow_crc.c ow_log.c)
+APP_H    := $(wildcard app/*.h) sx_api.h $(wildcard $(OWDIR)/*.h)
 STAND    := nds/sx_ds.c nds/sx_gx.c
 STAND_H  := sx_api.h nds/nds.h nds/fat.h nds/sx_int.h nds/sx_heap.h
 
@@ -44,16 +44,19 @@ $(B)/Studio-X.exe: app/win_main.c $(APP_SRC) $(APP_H) $(wildcard $(OWDIR)/plat/o
 $(B)/test_gx: tests/test_gx.c $(STAND) $(STAND_H)
 	@mkdir -p $(B)
 	$(CC) -std=gnu99 $(WARN) -O2 $(SSE) -Inds -I$(OWDIR) tests/test_gx.c $(STAND) -o $@
-$(B)/test_studio: tests/test_studio.c $(APP_SRC) $(APP_H)
+$(B)/test_studio $(B)/test_play: $(B)/%: tests/%.c tests/host.h $(APP_SRC) $(APP_H)
 	@mkdir -p $(B)
-	$(CC) -m32 $(TOOLF) -D_GNU_SOURCE tests/test_studio.c $(APP_SRC) -o $@ -ldl
+	$(CC) -m32 $(TOOLF) -D_GNU_SOURCE $< $(APP_SRC) -o $@ -ldl
+TESTS := $(B)/test_studio $(B)/test_play
 
-test: $(B)/test_gx $(B)/test_studio $(addprefix host-,$(NAMES))
+test: $(B)/test_gx $(TESTS) $(addprefix host-,$(NAMES))
 	$(B)/test_gx
 	$(B)/test_studio $(B)/host
+	$(B)/test_play $(B)/host
 
-shots: $(B)/test_studio $(addprefix host-,$(NAMES))
+shots: $(TESTS) $(addprefix host-,$(NAMES))
 	@mkdir -p $(B)/shots
 	$(B)/test_studio $(B)/host $(B)/shots
+	$(B)/test_play $(B)/host $(B)/shots
 
 .PHONY: all test windows shots
