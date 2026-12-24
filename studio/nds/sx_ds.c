@@ -1,10 +1,7 @@
-/* The stand-in DSi, all but 3D: start and stop, the vblank, clocks and timers, buttons, screens, video memory, sound,
- * the counted heap, and ow-core's ow_nds.h. The game runs on a fiber of its own: swiWaitForVBlank hands back to the
- * app, and sx_step hands over to the game again. Nothing here reads the PC's clock, so the same buttons give the same
- * pictures and the same numbers on every PC. SPDX-License-Identifier: MIT */
-#ifndef _WIN32
-#define _GNU_SOURCE
-#endif
+/* The stand-in DSi, all but 3D: the vblank, clocks and timers, buttons, screens, video memory, sound, the counted heap,
+ * and ow-core's ow_nds.h. The game runs on a fiber of its own (sx_run.c): swiWaitForVBlank hands back to the app. Nothing
+ * here reads the PC's clock, so the same buttons give the same pictures and the same numbers on every PC.
+ * SPDX-License-Identifier: MIT */
 #include "sx_int.h"
 #include <stdarg.h>
 #include <stdio.h>
@@ -13,23 +10,13 @@
 #include <time.h>
 #include "plat/ow_nds.h"                      /* the game's own copy of ow-core */
 #include "../../ow-core/ow_font.h"            /* Studio-X's */
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <ucontext.h>
-#endif
-
 #define BUS_HZ 33513982u
 #define FRAME_CYCLES SX_FRAME_CYCLES
-#define STACK_BYTES (1024 * 1024)
 
 SxStats sx_stats;
 unsigned sx_tex_banks, sx_pal_banks;
-int sx_game_main(int argc, char **argv);
 
 static struct {
-    int running;
-    char sd[8];
     uint32_t seed;
     void (*vblank)(void);
     uint64_t clock;                           /* bus cycles since the start */
@@ -45,78 +32,10 @@ static struct {
     char con[24][33];
     uint8_t *io, regs[SX_IO_BYTES];                  /* the registers, and this game's values while another game runs */
     uint64_t ran_from;
-    int shut;                                 /* no file may be written */
 } S;
 static uint16_t top[SX_W * SX_H], bottom[SX_W * SX_H];
 
 void sx_unsupported(const char *what) { if (!sx_stats.unsupported) sx_stats.unsupported = what; }
-
-/* ---------------------------------------------------------------- the game's fiber */
-#ifdef _WIN32
-static LPVOID host_fiber, game_fiber;
-static VOID CALLBACK game_entry(LPVOID p)
-{
-    (void)p;
-    sx_game_main(0, NULL);
-    sx_stats.fatal = "The game ended.";
-    for (;;) SwitchToFiber(host_fiber);
-}
-static int fiber_start(void)
-{
-    host_fiber = IsThreadAFiber() ? GetCurrentFiber() : ConvertThreadToFiber(NULL);
-    game_fiber = host_fiber ? CreateFiber(STACK_BYTES, game_entry, NULL) : NULL;
-    return game_fiber != NULL;
-}
-static void fiber_run(void) { SwitchToFiber(game_fiber); }
-static void fiber_yield(void) { SwitchToFiber(host_fiber); }
-static void fiber_stop(void) { if (game_fiber) DeleteFiber(game_fiber); game_fiber = NULL; }
-#else
-static ucontext_t host_ctx, game_ctx;
-static void *game_stack;
-static void game_entry(void)
-{
-    sx_game_main(0, NULL);
-    sx_stats.fatal = "The game ended.";
-    for (;;) swapcontext(&game_ctx, &host_ctx);
-}
-static int fiber_start(void)
-{
-    game_stack = malloc(STACK_BYTES);
-    if (!game_stack || getcontext(&game_ctx)) return 0;
-    game_ctx.uc_stack.ss_sp = game_stack;
-    game_ctx.uc_stack.ss_size = STACK_BYTES;
-    game_ctx.uc_link = NULL;
-    makecontext(&game_ctx, game_entry, 0);
-    return 1;
-}
-static void fiber_run(void) { swapcontext(&host_ctx, &game_ctx); }
-static void fiber_yield(void) { swapcontext(&game_ctx, &host_ctx); }
-static void fiber_stop(void) { free(game_stack); game_stack = NULL; }
-#endif
-
-static uint64_t now_ns(void)
-{
-#ifdef _WIN32
-    static LARGE_INTEGER f;
-    LARGE_INTEGER t;
-    if (!f.QuadPart) QueryPerformanceFrequency(&f);
-    QueryPerformanceCounter(&t);
-    return (uint64_t)((double)t.QuadPart * 1e9 / (double)f.QuadPart);
-#else
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
-#endif
-}
-
-/* ---------------------------------------------------------------- the game's files: a gate that can be shut */
-FILE *sx_fopen(const char *path, const char *mode)
-{
-    if (S.shut && (strchr(mode, 'w') || strchr(mode, 'a') || strchr(mode, '+'))) return NULL;
-    return fopen(path, mode);
-}
-int sx_remove(const char *path) { return S.shut ? -1 : remove(path); }
-int sx_rename(const char *from, const char *to) { return S.shut ? -1 : rename(from, to); }
 
 /* ---------------------------------------------------------------- the heap: counted, and it runs out where the DSi's does */
 typedef struct { uint32_t n, magic; uint32_t pad[2]; } Head;   /* 16 bytes, so blocks stay aligned */
@@ -473,7 +392,7 @@ static void timers_frame(void)
 /* ---------------------------------------------------------------- the frame */
 void swiWaitForVBlank(void)
 {
-    uint64_t t = now_ns() - S.ran_from;
+    uint64_t t = sx_now_ns() - S.ran_from;
     uint64_t next = (uint64_t)(sx_stats.frames + 1) * FRAME_CYCLES;
     if (S.clock < next) S.clock = next;
     sx_stats.code_ns = t > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)t;
@@ -482,8 +401,8 @@ void swiWaitForVBlank(void)
     sound_frame();
     timers_frame();
     if (S.vblank) S.vblank();
-    fiber_yield();
-    S.ran_from = now_ns();
+    sx_yield();
+    S.ran_from = sx_now_ns();
 }
 
 /* ---------------------------------------------------------------- ow-core's DSi layer (plat/ow_nds.h) */
@@ -499,8 +418,8 @@ unsigned ow_nds_entropy(void)
 }
 int ow_nds_storage(char *root, int n)
 {
-    if (!root || n <= (int)strlen(S.sd)) return 0;
-    strcpy(root, S.sd);
+    if (!root || n <= (int)strlen(sx_card)) return 0;
+    strcpy(root, sx_card);
     return 1;
 }
 uint32_t ow_nds_usec(void);                   /* new in ow-core 0.3.0 */
@@ -517,7 +436,7 @@ void ow_nds_fatal(const char *title, const char *msg)
         for (i = 0; i < SX_W * SX_H; i++) top[i] = bottom[i] = 0x8000;
         say(bottom, 6, 8, title, 6, 0, 10);
         say(bottom, 6, 28, keep, 6, 0, 10);
-        fiber_yield();
+        sx_yield();
     }
 }
 int ow_nds_lid_shut(uint32_t held)
@@ -535,13 +454,12 @@ int ow_nds_lid_shut(uint32_t held)
 #ifndef SX_PROG_MEASURED
 #define SX_PROG_MEASURED 0
 #endif
-static int sx_start(const char *sd, uint32_t seed, void *io)
+int sx_plat_start(uint32_t seed, void *io)
 {
     int i;
-    if (S.running || (uintptr_t)io != 0x04000000u || strlen(sd) >= sizeof(S.sd)) return 0;
+    if ((uintptr_t)io != 0x04000000u) return 0;
     memset(io, 0, SX_IO_BYTES);
     S.io = (uint8_t *)io;
-    strcpy(S.sd, sd);
     S.seed = seed;
     for (i = 0; i < 2; i++) if (!(S.vram[i] = (uint8_t *)calloc(BG_BYTES[i], 1))) return 0;
     S.line3d = (uint16_t *)calloc(SX_W * SX_H, 2);
@@ -550,90 +468,28 @@ static int sx_start(const char *sd, uint32_t seed, void *io)
     sx_stats.prog_measured = SX_PROG_MEASURED;
     tables();
     sx_gx_reset();
-    S.running = fiber_start();
-    memcpy(S.regs, S.io, sizeof(S.regs));
-    return S.running;
+    return 1;
 }
-static void sx_step(const SxInput *in)
+void sx_plat_in(const SxInput *in)
 {
-    if (!S.running) return;
     S.in = *in;
     if (S.in.touch_x < 0) S.in.touch_x = 0;
     if (S.in.touch_x > SX_W - 1) S.in.touch_x = SX_W - 1;
     if (S.in.touch_y < 0) S.in.touch_y = 0;
     if (S.in.touch_y > SX_H - 1) S.in.touch_y = SX_H - 1;
     memcpy(S.io, S.regs, sizeof(S.regs));
-    S.ran_from = now_ns();
-    fiber_run();
-    memcpy(S.regs, S.io, sizeof(S.regs));
+    S.ran_from = sx_now_ns();
 }
-static void sx_stop(void)
+void sx_plat_out(void) { memcpy(S.regs, S.io, sizeof(S.regs)); }
+void sx_plat_stop(void)
 {
-    if (S.running) fiber_stop();
-    S.running = 0;
     free(S.vram[0]); free(S.vram[1]); free(S.line3d);
     S.vram[0] = S.vram[1] = NULL;
     S.line3d = NULL;
 }
-
-/* the game's own part, in studio/games */
-extern const SxGameInfo sx_info;
-
-static int world_list(const char *sd, int i, SxWorld *w)
+void sx_plat_game(SxGame *g)
 {
-    int r;
-    memset(w, 0, sizeof(*w));
-    S.shut++;
-    r = sx_info.world_list(sd, i, w);
-    S.shut--;
-    return r;
-}
-static int world_open(const char *path, SxWorld *w)
-{
-    int r;
-    S.shut++;
-    r = sx_info.world_open(path, w);
-    S.shut--;
-    return r;
-}
-static int world_tile(int32_t tx, int32_t tz, uint16_t px[256])
-{
-    int r;
-    S.shut++;
-    r = sx_info.world_tile(tx, tz, px);
-    S.shut--;
-    return r;
-}
-static void world_close(void) { S.shut++; sx_info.world_close(); S.shut--; }
-void sx_shut(int on) { S.shut += on ? 1 : -1; }
-static int start_from(const char *dir, const uint8_t extra[SX_EXTRA], int how)
-{
-    int r;
-    S.shut += how == SX_GO_ON;
-    r = sx_info.start_from(dir, extra, how);
-    S.shut -= how == SX_GO_ON;
-    return r;
-}
-
-SX_EXPORT const SxGame *sx_game(void);
-SX_EXPORT const SxGame *sx_game(void)
-{
-    static SxGame g;
-    g.abi = SX_ABI;
-    g.info = &sx_info;
-    g.start = sx_start;
-    g.step = sx_step;
-    g.stop = sx_stop;
-    g.top = top;
-    g.bottom = bottom;
-    g.stats = &sx_stats;
-    g.audio = audio;
-    if (sx_info.world_list && sx_info.world_open && sx_info.world_tile && sx_info.world_close) {
-        g.world_list = world_list;
-        g.world_open = world_open;
-        g.world_tile = world_tile;
-        g.world_close = world_close;
-    }
-    if (sx_info.step_bytes && sx_info.start_from) { g.start_from = start_from; sx_play_setup(&g); }
-    return &g;
+    g->top = top;
+    g->bottom = bottom;
+    g->audio = audio;
 }

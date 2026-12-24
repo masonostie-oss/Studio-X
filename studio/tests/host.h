@@ -22,7 +22,7 @@ static const char *shots;
 static int fails;
 static void *io, *lib[SLOTS];
 static const SxGame *run[SLOTS];
-static const char *const SD[SLOTS] = { "sd/", "tmp1/", "tmp2/", "tmp3/" };
+static const char *const SD[SLOTS] = { "sd/", "tmp1/", "tmp2/", "tmp3/", "tmp4/" };
 #define CHECK(x) do { if (!(x)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); fails++; } } while (0)
 
 /* ---------------------------------------------------------------- what the window does, without one */
@@ -38,10 +38,13 @@ static void close_slot(int slot)
 static const SxGame *open_slot(int i, int slot, const char **why)
 {
     char cmd[700], file[32], card[16];
+    const char *from = studio_file(&host, i);
     SxGameFn fn;
     close_slot(slot);
+    *why = "no PC version";
+    if (!from) return NULL;
     snprintf(file, sizeof(file), "./slot%d.so", slot);
-    snprintf(cmd, sizeof(cmd), "cp '%s' %s", host.g[i].file, file);
+    snprintf(cmd, sizeof(cmd), "cp '%s' %s", from, file);
     snprintf(card, sizeof(card), "tmp%d", slot);
     if (slot && !fs_scratch(card)) return NULL;
     remove(file);
@@ -66,7 +69,7 @@ static void find(const char *dir)
     DIR *d = opendir(dir);
     SxGameFn fn;
     void *l;
-    while (d && (e = readdir(d)) != NULL) if (strstr(e->d_name, ".so")) {
+    while (d && (e = readdir(d)) != NULL) if (strstr(e->d_name, ".so") && !studio_is_pc(e->d_name)) {
         snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
         l = dlopen(path, RTLD_NOW | RTLD_LOCAL);
         if (!l) { printf("%s\n", dlerror()); fails++; continue; }
@@ -105,7 +108,7 @@ static void shot(const char *name)
 }
 
 /* a number for everything in a folder: names, sizes, contents */
-static uint32_t folder_sum(const char *dir)
+static uint32_t __attribute__((unused)) folder_sum(const char *dir)
 {
     char cmd[600], b[64] = "";
     FILE *p;
@@ -119,7 +122,7 @@ static uint32_t folder_sum(const char *dir)
 /* to a tab, by pressing on it as a player would */
 static void go(int tab)
 {
-    static const int X[TAB_COUNT] = { 95, 143, 197, 258, 318, 393, 476, 549, 610 };
+    static const int X[TAB_COUNT] = { 32, 78, 130, 192, 258, 320, 376, 448, 529, 599, 656 };
     if (st.tab != tab) tap(X[tab], 8);
     CHECK(st.tab == tab);
 }

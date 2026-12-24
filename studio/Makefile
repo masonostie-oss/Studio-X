@@ -14,7 +14,7 @@ TOOLF    := -std=c99 $(WARN) -O2 $(SSE) -I$(OWDIR)
 
 APP_SRC  := $(filter-out app/win_main.c,$(wildcard app/*.c)) $(addprefix $(OWDIR)/,ow_canvas.c ow_ui.c ow_kv.c ow_replay.c ow_crc.c ow_log.c)
 APP_H    := $(wildcard app/*.h) sx_api.h $(wildcard $(OWDIR)/*.h)
-STAND    := nds/sx_ds.c nds/sx_gx.c nds/sx_play.c
+STAND    := nds/sx_run.c nds/sx_ds.c nds/sx_gx.c nds/sx_play.c
 STAND_H  := sx_api.h nds/nds.h nds/fat.h nds/sx_int.h nds/sx_heap.h
 
 all: test
@@ -27,6 +27,8 @@ define lib_rule
 $(2)-$(call name_of,$(1)):
 	+@$(MAKE) --no-print-directory -f lib.mk TARGET=$(2) GAME=$(call part_of,$(1),1) SRC=$(call part_of,$(1),2) PROG=$(call part_of,$(1),3) \
 	    WIN=$(WIN) OUT=$(B)/$(if $(filter win,$(2)),games,host)/$(call name_of,$(1)).$(3)
+	+@$(MAKE) --no-print-directory -f lib.mk TARGET=$(2) GAME=$(call part_of,$(1),1) SRC=$(call part_of,$(1),2) PC=1 \
+	    WIN=$(WIN) OUT=$(B)/$(if $(filter win,$(2)),games,host)/$(call name_of,$(1))-pc.$(3)
 endef
 $(foreach l,$(LIBS),$(eval $(call lib_rule,$(l),win,dll)))
 $(foreach l,$(LIBS),$(eval $(call lib_rule,$(l),host,so)))
@@ -44,21 +46,23 @@ $(B)/Studio-X.exe: app/win_main.c $(APP_SRC) $(APP_H) $(wildcard $(OWDIR)/plat/o
 $(B)/test_gx: tests/test_gx.c $(STAND) $(STAND_H)
 	@mkdir -p $(B)
 	$(CC) -std=gnu99 $(WARN) -O2 $(SSE) -Inds -I$(OWDIR) tests/test_gx.c $(STAND) -o $@
-$(B)/test_studio $(B)/test_play $(B)/test_numbers: $(B)/%: tests/%.c tests/host.h $(APP_SRC) $(APP_H)
+$(B)/test_studio $(B)/test_play $(B)/test_numbers $(B)/test_pair: $(B)/%: tests/%.c tests/host.h $(APP_SRC) $(APP_H)
 	@mkdir -p $(B)
 	$(CC) -m32 $(TOOLF) -D_GNU_SOURCE $< $(APP_SRC) -o $@ -ldl
-TESTS := $(B)/test_studio $(B)/test_play $(B)/test_numbers
+TESTS := $(B)/test_studio $(B)/test_play $(B)/test_numbers $(B)/test_pair
 
 test: $(B)/test_gx $(TESTS) $(addprefix host-,$(NAMES))
 	$(B)/test_gx
 	$(B)/test_studio $(B)/host
 	$(B)/test_play $(B)/host
 	$(B)/test_numbers $(B)/host
+	$(B)/test_pair $(B)/host
 
 shots: $(TESTS) $(addprefix host-,$(NAMES))
 	@mkdir -p $(B)/shots
 	$(B)/test_studio $(B)/host $(B)/shots
 	$(B)/test_play $(B)/host $(B)/shots
 	$(B)/test_numbers $(B)/host $(B)/shots
+	$(B)/test_pair $(B)/host $(B)/shots
 
 .PHONY: all test windows shots

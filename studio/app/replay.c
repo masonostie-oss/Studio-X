@@ -304,6 +304,7 @@ static int cut(Tape *t)
     }
     g->listen(SX_TAKE);
     t->on = 1;
+    t->cuts++;
     us = t->us() - us;
     t->gap = us > 120000 ? PIECE_GAP * 4 : PIECE_GAP;     /* a big world: less often, so it is hardly felt */
     return 1;
@@ -344,7 +345,7 @@ void tape_frame(Tape *t)
         }
     }
     if (t->wait > 0) { t->wait--; return; }
-    if (t->on && !t->want && t->p[t->at].steps < t->gap * t->p[t->at].rate) return;
+    if (t->on && !t->want && (t->hold || t->p[t->at].steps < t->gap * t->p[t->at].rate)) return;
     if (g->info->busy && g->info->busy()) return;
     if (!cut(t)) {
         end_early(t);
@@ -405,6 +406,7 @@ int tape_last(Tape *t, const char *dir, const char *name, const char *date, cons
 }
 
 /* ---------------------------------------------------------------- playing one */
+#define UNSEEN(g) ((g)->wide ? (uint32_t)SX_UNSEEN : 0u)     /* a PC version draws nothing while nobody looks */
 void player_start(Player *q, const SxGame *g, const char *card, const Replay *r, const Numbers *mine)
 {
     player_free(q);
@@ -429,6 +431,7 @@ int player_enter(Player *q)
     memset(&in, 0, sizeof(in));
     more = q->g->info->into && q->g->info->into(q->frame, &in);
     if (!more && q->frame) return q->stage = 1;
+    in.keys |= UNSEEN(q->g);
     q->g->step(&in);
     if (q->g->stats->fatal || ++q->frame > 20000) {
         snprintf(q->why, sizeof(q->why), "It never got into the game: %.40s", q->g->stats->fatal ? q->g->stats->fatal : "no world opened");
@@ -450,11 +453,15 @@ int player_piece(Player *q, int piece)
     fs_remove_tree(b);
     strcat(a, "/world");
     if (!fs_copy_tree(a, b, 0xFFFFFFFFu)) { snprintf(q->why, sizeof(q->why), "Its world could not be copied. Is the disk full?"); return 0; }
+    return player_world(q, b);
+}
+int player_world(Player *q, const char *dir)
+{
     q->g->listen(SX_PLAIN);
     numbers_reset(&q->nums);
     q->next_number = q->lacks = 0;
     player_numbers(q, 0);
-    if (!q->g->start_from(b, q->p.extra, SX_LOAD)) { snprintf(q->why, sizeof(q->why), "This version can't open its world."); return 0; }
+    if (!q->g->start_from(dir, q->p.extra, SX_LOAD)) { snprintf(q->why, sizeof(q->why), "This version can't open its world."); return 0; }
     q->g->listen(SX_GIVE);
     return 1;
 }
@@ -522,7 +529,7 @@ static void broke(Check *k, const char *why)
 }
 void check_work(Check *k, uint32_t (*us)(void), uint32_t budget)
 {
-    static const SxInput NOTHING;
+    SxInput quiet = { k->q.g ? UNSEEN(k->q.g) : 0, 0, 0 };
     uint32_t t = us();
     Player *q = &k->q;
     const SxStats *s = q->g ? q->g->stats : NULL;
@@ -542,7 +549,7 @@ void check_work(Check *k, uint32_t (*us)(void), uint32_t budget)
             k->step = k->row = 0;
             continue;
         }
-        if (k->step % 10 == 0) q->g->step(&NOTHING);      /* a picture now and then, for the DSi's limits */
+        if (k->step % 10 == 0) q->g->step(&quiet);      /* a picture now and then, for the DSi's limits */
         if (s->fatal) { broke(k, s->fatal); break; }
         if (s->heap_refused) { broke(k, "Out of the DSi's memory."); break; }
         if (s->lost) { snprintf(b, sizeof(b), "Too much to draw: %d polygons left out.", s->lost); broke(k, b); break; }

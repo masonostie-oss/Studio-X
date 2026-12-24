@@ -42,6 +42,19 @@ static int newer(const char *a, const char *b)
     }
     return 0;
 }
+int studio_is_pc(const char *file)
+{
+    const char *e = strrchr(file, '.');
+    return e && e - file > 3 && !strncmp(e - 3, "-pc", 3);
+}
+const char *studio_file(const StudioHost *h, int i)
+{
+    static char pc[270];
+    const char *f = i >= 0 && i % PC_SIDE < h->n ? h->g[i % PC_SIDE].file : NULL, *e = f ? strrchr(f, '.') : NULL;
+    if (i < PC_SIDE || !e) return f;
+    snprintf(pc, sizeof(pc), "%.*s-pc%s", (int)(e - f), f, e);
+    return fs_is_file(pc) ? pc : NULL;
+}
 int studio_add(StudioHost *h, const char *file, const SxGameInfo *info)
 {
     int i = 0, d;
@@ -171,6 +184,7 @@ static void stop_clip(Studio *s)
 void studio_fresh(Studio *s)
 {
     stop_clip(s);
+    pair_leave(s);
     s->paused = s->touching = s->nbar = 0;
     s->snd_w = s->snd_r = 0;
     peaks_clear(s);
@@ -193,7 +207,9 @@ void studio_end_replay(Studio *s)
 static void close_game(Studio *s)
 {
     stop_clip(s);
+    pair_leave(s);
     studio_end_replay(s);
+    creatures_forget(s);
     worlds_forget(s);
     scenes_leave(s);
     scenes_forget(s);
@@ -367,6 +383,23 @@ static void take_picture(Studio *s)
     snprintf(b, sizeof(b), "%s: %.70s", cap_picture(s->saved, s->game->top, s->game->bottom, s->layout) ? "Picture saved" : "Could not save", s->saved);
     studio_say(s, b);
 }
+void st_twice(OwCanvas *c, int x, int y, const uint16_t *px)
+{
+    int i, j;
+    for (j = 0; j < SX_H * 2; j++) {
+        uint16_t *o = c->px + (y + j) * c->w + x;
+        const uint16_t *q = px + j / 2 * SX_W;
+        for (i = 0; i < SX_W; i++) o[i * 2] = o[i * 2 + 1] = q[i];
+    }
+}
+void studio_tab_picture(Studio *s, const OwCanvas *c, const char *what)
+{
+    char when[32], b[96];
+    s->host->stamp(when, sizeof(when));
+    snprintf(s->saved, sizeof(s->saved), "captures/%.20s %.12s %.20s.png", s->game->info->name, what, when);
+    snprintf(b, sizeof(b), "%s: %.70s", cap_piece(s->saved, c->px + TOP_Y * c->w + SCREEN_X, c->w, c->w - SCREEN_X * 2, BODY_H) ? "Picture saved" : "Could not save", s->saved);
+    studio_say(s, b);
+}
 static void toggle_clip(Studio *s)
 {
     char when[32];
@@ -492,8 +525,8 @@ static int over_bottom(const StudioInput *in, int sx)
 }
 void studio_frame(Studio *s, const StudioInput *in, OwCanvas *c)
 {
-    static const char *const TABS[TAB_COUNT] = { "Games", "Play", "Numbers", "Scenes", "Replays", "Before/after", "Stress test", "Textures", "Worlds" };
-    static const int TAB_W[TAB_COUNT] = { 50, 40, 62, 54, 60, 84, 76, 64, 52 };
+    static const char *const TABS[TAB_COUNT] = { "Games", "Play", "PC + DSi", "Numbers", "Creatures", "Scenes", "Replays", "Before/after", "Stress test", "Textures", "Worlds" };
+    static const int TAB_W[TAB_COUNT] = { 48, 38, 60, 58, 68, 50, 56, 82, 74, 60, 48 };
     static StudioInput still;
     const StudioInput *real = in;
     OwUiInput u;
@@ -512,16 +545,21 @@ void studio_frame(Studio *s, const StudioInput *in, OwCanvas *c)
     else if (!s->ui.was_down) {                          /* a press that began on a bottom screen */
         if ((STUDIO_PLAYS(s) || s->tab == TAB_COMPARE) && over_bottom(in, SCREEN_X)) s->touching = 1;
         else if (s->tab == TAB_COMPARE && over_bottom(in, SCREEN2_X)) s->touching = 2;
+        else if (s->tab == TAB_PAIR && !s->twin.flip && in->ptr_x >= PANEL_X + 3 && in->ptr_x < PANEL_X + 3 + SX_WIDE_W
+                 && in->ptr_y >= TOP_Y && in->ptr_y < TOP_Y + SX_WIDE_H) s->touching = 3;
+        else if (s->tab == TAB_CREATURES && in->ptr_x >= PANEL_X + 3 && in->ptr_x < PANEL_X + 3 + SX_WIDE_W
+                 && in->ptr_y >= TOP_Y && in->ptr_y < TOP_Y + SX_WIDE_H) s->touching = 4;
     }
     if (s->game && STUDIO_PLAYS(s) && !s->paused && !s->ask) {
         SxInput g;
         g.keys = s->keys_off ? 0 : in->keys & ~(uint32_t)SX_TOUCH;
-        if (s->touching) g.keys |= SX_TOUCH;
+        if (s->touching == 1) g.keys |= SX_TOUCH;
         g.touch_x = in->ptr_x - SCREEN_X;
         g.touch_y = in->ptr_y - BOTTOM_Y;
         s->game->step(&g);
         after_step(s);
         tape_frame(&s->tape);
+        if (s->tab == TAB_PAIR) pair_frame(s, in, 1);
         if (s->tape.want < 0) studio_end_replay(s);
     }
     if (s->placing) scenes_work(s);
@@ -538,15 +576,16 @@ void studio_frame(Studio *s, const StudioInput *in, OwCanvas *c)
     ow_ui_begin(&s->ui, &u);
     ow_fill(c, 0, 0, c->w, c->h, BACK);
     ow_fill(c, 0, 0, c->w, 20, PANEL);
-    st_text(c, 8, 5, "STUDIO-X", INK);
-    for (i = 0, x = 70; i < TAB_COUNT; x += TAB_W[i++] + 3)
+    for (i = 0, x = 8; i < TAB_COUNT; x += TAB_W[i++] + 3)
         if (ow_ui_button_lit(&s->ui, c, x, 1, TAB_W[i], 18, TABS[i], s->tab == i)) s->tab = i;
     if (s->game) {
-        snprintf(b, sizeof(b), "%.24s %.12s%s", s->game->info->name, s->game->info->version, s->paused && STUDIO_PLAYS(s) ? "  PAUSED" : s->home ? "  practice" : "");
+        snprintf(b, sizeof(b), "%.12s%s", s->game->info->version, s->paused && STUDIO_PLAYS(s) ? "  PAUSED" : s->home ? "  practice" : "");
         st_right(c, c->w - 8, 5, b, INK);
     }
     if (s->tab != was) {
         if (!STUDIO_PLAYS(s)) stop_clip(s);
+        if (was == TAB_PAIR) pair_leave(s);
+        if (was == TAB_CREATURES) creatures_leave(s);
         s->finding = 0;
         picker_leave(s);
         if (was == TAB_STRESS || was == TAB_COMPARE) compare_leave(s);
@@ -556,7 +595,9 @@ void studio_frame(Studio *s, const StudioInput *in, OwCanvas *c)
     }
     if (s->tab == TAB_GAMES || !s->game) { picker_tab(s, in, c); if (s->tab != TAB_GAMES) picker_leave(s); }
     else if (s->tab == TAB_PLAY) preview(s, in, c);
+    else if (s->tab == TAB_PAIR) pair_tab(s, in, c);
     else if (s->tab == TAB_NUMBERS) tune_tab(s, in, c);
+    else if (s->tab == TAB_CREATURES) creatures_tab(s, in, c);
     else if (s->tab == TAB_SCENES) scenes_tab(s, in, c);
     else if (s->tab == TAB_REPLAYS) replays_tab(s, in, c);
     else if (s->tab == TAB_TEXTURES) textures_tab(s, in, c);

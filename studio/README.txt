@@ -10,8 +10,10 @@ START
 THE TABS
   Games         pick a game, and which version of it
   Play          both screens, and the budget bars
+  PC + DSi      the PC version beside the DSi one, in the same world
   Numbers       change how the game plays, its creatures, blocks, items and
                 recipes, while you play
+  Creatures     every creature up close, how big it is, what it costs the DSi
   Scenes        jump to a place, a time, a kit, some creatures. Save your own
   Replays       play a recording again on any version, and see what changed
   Before/after  two versions side by side on the same buttons. "Stress test both"
@@ -33,6 +35,25 @@ CONTROLS
   F8              report a bug
   F9, F12         start or stop a clip, take a picture
   F11             full screen
+
+PC AND DSI
+  Play the DSi side on the left, as in the Play tab. The PC version on the right
+  follows every move. The light is green while the two worlds match: where you are,
+  health, what you carry, creatures, blocks near you. If they ever stop matching it
+  turns red and says what went first, and when. Then what's left to compare is how
+  they look. "DSi up here" puts the DSi's picture where the PC's is, to flip between.
+  Menus aren't shared. "PC bag" and "PC menu" open and close the PC version's, and
+  the mouse works in them. The world goes on behind an open menu.
+  "Start over" lets the PC version join again. F12 takes a picture of both.
+  On a slow PC the right side draws every other picture.
+  In the Replays tab, "Check on version" has each version's PC side too.
+
+CREATURES
+  Pick one with the mouse or the up and down arrows. It turns by itself, or drag it.
+  The wheel goes closer and further. Under it are its poses, and a button to see it
+  as the PC version draws it. The two boxes are you and the creature at the same
+  scale. "One costs" is what the DSi needs for one of them up close, and under it how
+  many of those would fill a whole DSi picture, with no ground at all.
 
 NUMBERS
   "How it plays" has a slider for each number: walking, jumping, gravity, hunger,

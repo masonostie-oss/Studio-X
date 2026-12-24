@@ -5,9 +5,11 @@
 #define SX_API_H
 #include <stdint.h>
 
-#define SX_ABI 4
+#define SX_ABI 5
 #define SX_W 256
 #define SX_H 192
+#define SX_WIDE_W 512                 /* a game's PC version: the picture of its window */
+#define SX_WIDE_H 384
 #define SX_AUDIO_RATE 32768
 #define SX_IO_BYTES 8192              /* both engines' registers */
 
@@ -21,7 +23,8 @@
 /* buttons, as libnds numbers them */
 enum { SX_A = 1 << 0, SX_B = 1 << 1, SX_SELECT = 1 << 2, SX_START = 1 << 3, SX_RIGHT = 1 << 4, SX_LEFT = 1 << 5,
        SX_UP = 1 << 6, SX_DOWN = 1 << 7, SX_R = 1 << 8, SX_L = 1 << 9, SX_X = 1 << 10, SX_Y = 1 << 11,
-       SX_TOUCH = 1 << 12, SX_LID = 1 << 13 };
+       SX_TOUCH = 1 << 12, SX_LID = 1 << 13,
+       SX_UNSEEN = 1 << 14 };         /* to a PC version: nobody looks at this frame, so it need not be drawn */
 
 typedef struct { uint32_t keys; int touch_x, touch_y; } SxInput;
 
@@ -99,6 +102,14 @@ typedef struct {
     int32_t mul, div; int places;
     const char *unit;
 } SxColumn;
+/* ---- the creature viewer */
+typedef struct {
+    const char *name;
+    int32_t wide, tall;                       /* 4096ths of a block */
+    int most;                                 /* the game has at most so many at once */
+    const char *const *pose;                  /* ends with NULL; the first is how it is most of the time */
+} SxCreature;
+
 typedef struct {
     const char *name, *about;                 /* about: one line under the table */
     const SxColumn *column;                   /* ends with a NULL name; NULL: a table of single numbers, each with its own cell() */
@@ -151,6 +162,13 @@ typedef struct {
     int  (*place_right)(const int *pick, char *why, int n);
     const char *const *ready;                   /* ready-made scenes, "Name|Place=Desert|Time=Noon": first options for the rest */
     const SxTable *tables;                      /* ends with a NULL name, at most SX_TABLES */
+    int  (*creature)(int i, SxCreature *c);     /* its creatures; 0 past the last */
+    /* on a scratch copy only, before each frame: creature i in a pose, turned (65536 is all the way round), seen from so far away
+     * (4096ths of a block), on an empty stage where nothing moves by itself. -1: nobody. -2 - i: nobody, seen as i is. 1 while it is
+     * getting there (in: the buttons for that), 0 there */
+    int  (*show)(int i, int pose, int32_t turn, int32_t away, int frame, SxInput *in);
+    void (*eye)(int32_t v[2], int set);         /* which way the player looks now, in the game's own units: a PC version that follows
+                                                 * the DSi's gets it every frame, as steps are only 20 a second or so */
 } SxGameInfo;
 
 typedef struct {
@@ -177,6 +195,9 @@ typedef struct {
     int  (*broke)(void);                        /* 1: the steps do not follow on (another world, too many waiting) */
     int  (*give)(const uint8_t *step, int now); /* SX_GIVE: now: run it (1, or 0 if it can't). Else it waits for the game's own next tick; 0 = full */
     uint32_t (*done)(void);                     /* steps done since listen */
+    /* the game's PC front end (a library named like the DSi's with -pc after it): its window's picture, RGB555. It has no top,
+     * bottom or audio, touch is the mouse on this picture, and the DSi's limits don't count. NULL: this is the DSi's */
+    const uint16_t *wide;
 } SxGame;
 
 typedef const SxGame *(*SxGameFn)(void);

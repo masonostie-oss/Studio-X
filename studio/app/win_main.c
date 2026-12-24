@@ -25,8 +25,8 @@ static LARGE_INTEGER freq;
 /* ---------------------------------------------------------------- opening games
  * Slot 0 is the preview, on the sd folder. 1 and 2 are copies with their own empty cards, for the tests, and 3 is the
  * practice world a scene opens in: a library file can only be loaded once, so they load a copy of it, from their own folder */
-static const char *const CARD[SLOTS] = { "sd/", "sxtmp1/", "sxtmp2/", "sxtmp3/" };        /* at most 7 letters */
-static const char *const TMP[SLOTS] = { "", "sxtmp1", "sxtmp2", "sxtmp3" };
+static const char *const CARD[SLOTS] = { "sd/", "sxtmp1/", "sxtmp2/", "sxtmp3/", "sxtmp4/" };        /* at most 7 letters */
+static const char *const TMP[SLOTS] = { "", "sxtmp1", "sxtmp2", "sxtmp3", "sxtmp4" };
 static HMODULE lib[SLOTS];
 static const SxGame *run[SLOTS];
 
@@ -55,11 +55,13 @@ static void drop_cards(void)
 static const SxGame *open_slot(int i, int slot, const char **why)
 {
     static char text[96], copy[32];
-    const char *file = host.g[i].file;
+    const char *file = studio_file(&host, i);
     SxGameFn fn = NULL;
     const SxGame *g = NULL;
     close_slot(slot);
     *why = text;
+    i %= PC_SIDE;
+    if (!file) { snprintf(text, sizeof(text), "The PC version of %.24s %.12s isn't here.", host.g[i].name, host.g[i].version); return NULL; }
     if (slot) {
         snprintf(copy, sizeof(copy), "%s\\game.dll", TMP[slot]);
         if (!fs_scratch(TMP[slot]) || !CopyFileA(file, copy, FALSE)) { snprintf(text, sizeof(text), "Could not write to the folder Studio-X is in."); return NULL; }
@@ -86,7 +88,7 @@ static void find_games(void)
         HMODULE l;
         SxGameFn fn = NULL;
         snprintf(path, sizeof(path), "games\\%.200s", f.cFileName);
-        if (!(l = LoadLibraryA(path))) continue;
+        if (studio_is_pc(path) || !(l = LoadLibraryA(path))) continue;
         *(FARPROC *)&fn = GetProcAddress(l, "sx_game");
         if (fn && fn()->abi == SX_ABI) studio_add(&host, path, fn()->info);
         FreeLibrary(l);
@@ -255,7 +257,7 @@ static int self_check(void)
         RUN(30)
         in.clip = 1; RUN(1) in.clip = 0;
         if (GetFileAttributesA(st.saved) == INVALID_FILE_ATTRIBUTES) return 6;
-        for (round = TAB_NUMBERS; round < TAB_COUNT; round++) { st.tab = round; RUN(3) }
+        for (round = TAB_PLAY + 1; round < TAB_COUNT; round++) { st.tab = round; RUN(3) }
         compare_leave(&st);
     }
     {                                             /* one whole stress test, on a copy, with a game open beside it */
@@ -299,6 +301,23 @@ static int self_check(void)
         }
         st.tab = TAB_PLAY;
         if (!tape_can(st.game)) continue;
+        if (studio_file(&host, k + PC_SIDE)) {    /* its PC version beside it, walking about, in the same world all along */
+            st.tab = TAB_PAIR;
+            for (i = 0; i < 6000 && st.twin.row < 6 && !st.twin.why[0]; i++) {
+                in.keys = i % 200 < 150 ? SX_UP : SX_R;
+                ow_win_pump(&win);
+                studio_frame(&st, &in, &cv);
+            }
+            in.keys = 0;
+            if (st.twin.row < 6 || st.twin.differs || st.twin.why[0]) return 19;
+        }
+        if (st.game->info->creature) {            /* every creature opened, and what it costs */
+            st.tab = TAB_CREATURES;
+            for (i = 0; i < 9000 && st.zoo.measured < (st.zoo.n ? st.zoo.n : 1) && !st.zoo.why[0]; i++) studio_frame(&st, &in, &cv);
+            if (!st.zoo.n || st.zoo.measured < st.zoo.n || st.zoo.why[0]) return 20;
+            for (i = 0; i < st.zoo.n; i++) if (st.zoo.cost[i].polys < 1) return 20;
+        }
+        st.tab = TAB_PLAY;
         RUN(60)
         in.replay = 1; RUN(1) in.replay = 0;
         for (i = 0; i < 2000; i++) { in.keys = i % 500 < 400 ? SX_UP : SX_R; studio_frame(&st, &in, &cv); }
