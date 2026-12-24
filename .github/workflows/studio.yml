@@ -32,17 +32,12 @@ jobs:
       - name: make test and pictures of the screens
         run: |
           LIBS="voxel-new=voxel_x:../voxel-new voxel-1.1=voxel_x:../voxel-1.1 ironfall=ironfall:../unit-x"
-          make -C studio -j4 test LIBS="$LIBS"
-          make -C studio shots LIBS="$LIBS"
+          make -C studio -j4 -O shots LIBS="$LIBS"
           cd studio/build/shots && for f in *.ppm; do convert "$f" "${f%.ppm}.png"; done
       - name: the oldest version plays too
         run: |
           rm -f studio/build/host/*.so
-          make -C studio -j4 host-voxel-1.0 LIBS="voxel-1.0=voxel_x:../voxel-1.0"
-          studio/build/test_studio studio/build/host - "Voxel X"
-          studio/build/test_play studio/build/host
-          studio/build/test_numbers studio/build/host
-          studio/build/test_pair studio/build/host
+          make -C studio -j4 -O test LIBS="voxel-1.0=voxel_x:../voxel-1.0"
       - uses: actions/upload-artifact@v4
         with: {name: studio-pictures, path: studio/build/shots/*.png}
 

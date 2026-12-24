@@ -1,7 +1,7 @@
 # Studio-X.exe and the games it opens.
 #   make test       the stand-in DSi, the app's screens, scenes, replays and bugs, checked without a window
 #   make windows    build/Studio-X.exe and build/games/*.dll (MinGW, 32-bit, so sizes match the DSi's)
-#   make shots      pictures of the app's own screens, in build/shots
+#   make shots      the same checks, and pictures of the app's own screens in build/shots
 # LIBS lists what to build, one word each: library=game:checkout[:size of the real DSi program in bytes]. game is a folder
 # in games/; the same game can be listed more than once, for the before and after.
 LIBS     ?= voxel-x=voxel_x:../../voxel-x ironfall=ironfall:../../unit-x
@@ -51,18 +51,15 @@ $(B)/test_studio $(B)/test_play $(B)/test_numbers $(B)/test_pair: $(B)/%: tests/
 	$(CC) -m32 $(TOOLF) -D_GNU_SOURCE $< $(APP_SRC) -o $@ -ldl
 TESTS := $(B)/test_studio $(B)/test_play $(B)/test_numbers $(B)/test_pair
 
-test: $(B)/test_gx $(TESTS) $(addprefix host-,$(NAMES))
+# each on its own, so -j runs them side by side
+test: $(TESTS:$(B)/%=test-%) test-gx
+shots: $(TESTS:$(B)/%=shots-%) test-gx
+test-gx: $(B)/test_gx
 	$(B)/test_gx
-	$(B)/test_studio $(B)/host
-	$(B)/test_play $(B)/host
-	$(B)/test_numbers $(B)/host
-	$(B)/test_pair $(B)/host
-
-shots: $(TESTS) $(addprefix host-,$(NAMES))
+$(TESTS:$(B)/%=test-%): test-%: $(B)/% $(addprefix host-,$(NAMES))
+	$< $(B)/host
+$(TESTS:$(B)/%=shots-%): shots-%: $(B)/% $(addprefix host-,$(NAMES))
 	@mkdir -p $(B)/shots
-	$(B)/test_studio $(B)/host $(B)/shots
-	$(B)/test_play $(B)/host $(B)/shots
-	$(B)/test_numbers $(B)/host $(B)/shots
-	$(B)/test_pair $(B)/host $(B)/shots
+	$< $(B)/host $(B)/shots
 
-.PHONY: all test windows shots
+.PHONY: all test windows shots test-gx $(TESTS:$(B)/%=test-%) $(TESTS:$(B)/%=shots-%)
