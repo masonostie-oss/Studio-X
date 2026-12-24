@@ -1,5 +1,5 @@
-/* Studio-X's screens: the game picker, the preview with its DSi budget bars, the texture viewer, the stress test, the
- * before and after, and the world viewer. Everything is drawn into one 15-bit canvas with ow-core's canvas and menu kit,
+/* Studio-X's screens: the game picker, the preview with its DSi budget bars, the scenes, the replays, the before and after,
+ * the stress test, the texture viewer and the world viewer. Everything is drawn into one 15-bit canvas with ow-core's canvas and menu kit,
  * so the checks can draw the same screens without a window. Nothing here knows any one game: a game says what it has in
  * its SxGameInfo. SPDX-License-Identifier: MIT */
 #ifndef SX_STUDIO_H
@@ -9,6 +9,8 @@
 #include "ow_ui.h"
 #include "../sx_api.h"
 #include "capture.h"
+#include "replay.h"
+#include "files.h"
 
 #define STUDIO_W 800
 #define STUDIO_H 432
@@ -17,6 +19,7 @@
 #define STUDIO_HOT  97                /* and red */
 #define GAMES_MAX 24
 #define SCENES_MAX 12
+#define SLOTS 4
 
 /* where the two DSi screens sit on the canvas */
 #define SCREEN_X 8
@@ -40,12 +43,15 @@
 typedef struct {
     int n;                                    /* game libraries found */
     struct { char file[260]; char name[32], version[20], about[64]; } g[GAMES_MAX];
-    /* starts a fresh copy of library i in a slot: 0 the preview, on the player's own sd folder; 1 and 2 scratch copies
-     * with scratch SD cards and no randomness. NULL, with *why set, if it won't */
+    /* starts a fresh copy of library i in a slot: 0 the preview, on the player's own sd folder; the others are scratch
+     * copies with scratch SD cards and no randomness: 1 and 2 for tests, 3 the practice world a scene opens in. NULL, with
+     * *why set, if it won't */
     const SxGame *(*open)(int i, int slot, const char **why);
+    const char *card[SLOTS];                  /* the slots' SD card folders, each with its '/' */
     void (*close)(int slot);                  /* the preview's is asked to save first */
     uint32_t (*us)(void);                     /* a microsecond clock */
     void (*stamp)(char *out, int n);          /* the date and time, to name a file with */
+    void (*show)(const char *path);           /* opens the folder a file is in; NULL: can't */
 } StudioHost;
 
 typedef struct {
@@ -53,7 +59,9 @@ typedef struct {
     int wheel;
     uint32_t keys;                            /* SX_ buttons held */
     int dx, dy;                               /* arrow keys pressed this frame, for the texture viewer and the map */
-    int restart, pause, picture, clip;        /* shortcut keys pressed this frame */
+    int restart, pause, picture, clip, replay, bug;   /* shortcut keys pressed this frame */
+    char typed;                               /* a letter typed this frame, 0 = none, for when a text is asked for */
+    int enter, back, esc;                     /* Enter, Backspace and Esc pressed this frame, for the same */
     const char *dropped;                      /* a folder dropped on the window, or NULL */
 } StudioInput;
 
@@ -90,7 +98,27 @@ typedef struct {
     uint32_t ns[2048];
 } Run;
 
-enum { TAB_GAMES, TAB_PLAY, TAB_TEXTURES, TAB_STRESS, TAB_COMPARE, TAB_WORLDS, TAB_COUNT };
+enum { TAB_GAMES, TAB_PLAY, TAB_SCENES, TAB_REPLAYS, TAB_COMPARE, TAB_STRESS, TAB_TEXTURES, TAB_WORLDS, TAB_COUNT };
+
+/* a scene to jump to: a game's choices by name, so a list that grows never spoils it */
+#define PICK_LEN 28
+typedef struct {
+    char name[32];
+    char pick[SX_CHOICES][PICK_LEN];
+    int ready;                                /* the game's own, not one the player saved */
+    int state;                                /* 0 not checked, 1 fine, 2 not (why) */
+    char why[64];
+} SavedScene;
+#define SAVED_MAX 48
+/* a replay in the list, and how its last check went */
+typedef struct {
+    Replay r;
+    int state;                                /* CHECK_ ..., 0 = not checked */
+    char on[20], line[64];
+} ReplayRow;
+#define REPLAYS_MAX 200
+enum { ASK_NONE, ASK_BUG, ASK_SCENE, ASK_RENAME };
+#define ASK_LEN 118
 #define TILE_CACHE 8192
 typedef struct { int32_t x, z; uint8_t state; uint16_t px[256]; } MapTile;   /* state: 0 empty, else 1 + what world_tile gave */
 
@@ -99,6 +127,7 @@ typedef struct {
     const SxGame *game;                       /* the preview's; NULL: none open */
     const char *problem;
     int which;                                /* its number in host->g */
+    const SxGame *home;                       /* a scene is open: game is the practice world, and this the player's own, waiting */
     int tab, paused, sound;
     OwUi ui;
     int touching;                             /* the press began on a bottom screen: 1 the first, 2 the second */
@@ -141,6 +170,31 @@ typedef struct {
     int zoom;                                 /* -1: half size, 0, 1, 2: 1, 2, 4 pixels a block */
     int map_grab, grab_x, grab_y, show_saved, loading;
     int32_t grab_mx, grab_mz;
+    /* a text being asked for, over everything */
+    int ask;
+    char ask_text[ASK_LEN + 2];
+    OwUi ask_ui;
+    int keys_off;                             /* until the key that closed it is let go */
+    /* the tape, and the bug button */
+    Tape tape;
+    char last_bug[96];
+    uint16_t *bug_top, *bug_bottom;           /* the picture from when it was pressed */
+    /* the scenes */
+    SavedScene *saved_scene;
+    int nsaved, scene_sel, scene_scroll, scenes_of;   /* scenes_of: which + 1 of the game they are for */
+    int pick[SX_CHOICES], gone[SX_CHOICES];   /* gone: the scene names an option this version doesn't have */
+    int placing, place_frame;                 /* 0 no, 1 going to a scene, 2 checking them all */
+    int place_pick[SX_CHOICES], place_i;
+    const SxGame *place_g;
+    /* the replays */
+    ReplayRow *replay;
+    int nreplay, replay_sel, replay_scroll, replay_listed, check_on, drop_sure;   /* check_on: the library it checks on */
+    Check check;                              /* the last one, or the one running */
+    int checking, check_row, check_all;       /* a check runs, on this row, and goes on to the next */
+    /* a replay being watched, on one or two versions */
+    int watching, watch_n, watch_paused, watch_from, watch_piece, watch_step, watch_end;
+    Player watch[2];
+    char watch_title[2][40], watch_what[64];
 } Studio;
 
 /* a library found: by name, the newest version of each game first. 0 = no room */
@@ -153,6 +207,9 @@ int  studio_sound(Studio *s, int16_t *out, int n);   /* takes n samples to play 
 void studio_say(Studio *s, const char *t);    /* a short message at the bottom */
 
 /* shared by the screens */
+int  st_row(Studio *s, OwCanvas *c, int x, int y, int w, const char *name, const char *right, uint16_t col, int lit);   /* a list's row: 1 = clicked */
+void studio_end_replay(Studio *s);            /* ends one being recorded, and says so */
+void studio_fresh(Studio *s);                 /* another game in the preview: peaks, sound and tape start over */
 void st_text(OwCanvas *c, int x, int y, const char *t, uint16_t col);
 void st_right(OwCanvas *c, int x_end, int y, const char *t, uint16_t col);
 void st_blit(OwCanvas *c, int x, int y, const uint16_t *px, int w, int h);
@@ -172,6 +229,23 @@ void worlds_tab(Studio *s, const StudioInput *in, OwCanvas *c);
 void compare_leave(Studio *s);                /* closes the scratch copies */
 void picker_leave(Studio *s);                 /* and the one a cover is being made with */
 void worlds_forget(Studio *s);                /* another game: its worlds are not these */
+void scenes_tab(Studio *s, const StudioInput *in, OwCanvas *c);
+void scenes_leave(Studio *s);
+void scenes_forget(Studio *s);
+void scenes_work(Studio *s);                  /* a frame's worth of getting to one, or of checking them */
+int  scene_go(Studio *s, const int pick[SX_CHOICES]);    /* starts opening it in the practice world */
+void scene_home(Studio *s);                   /* closes the practice world, back to the player's own */
+void scene_save(Studio *s, const char *name); /* the picks as they stand */
+void replays_tab(Studio *s, const StudioInput *in, OwCanvas *c);
+void replays_leave(Studio *s);
+void replays_forget(Studio *s);
+void replay_rename(Studio *s, const char *name);
+int  replay_drop(Studio *s, const char *path);    /* a replay's folder or a bug's zip dropped on the window: 1 = it was one */
+int  bug_unpack(const char *zip, char *dir, size_t n);    /* the replay in a bug's zip, into the replays folder. 1 = there */
+void ask(Studio *s, int what, const char *text);          /* a line of text, over everything; then the ASK_ it was for is done */
+void ask_box(Studio *s, const StudioInput *in, OwCanvas *c);
+void bug_press(Studio *s);                    /* keeps the picture and asks what looked wrong */
+int  bug_save(Studio *s, const char *note);   /* 1 = written, at s->last_bug */
 void studio_load_textures(Studio *s);
 
 /* the stress test without a screen */

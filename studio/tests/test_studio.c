@@ -3,107 +3,10 @@
  *   test_studio host-folder pictures   the same, and leaves pictures of the screens there
  *   test_studio host-folder - name     only the stress test, of the games whose name or version has that in it
  *   test_studio host-folder - A B      the stress test on versions A and B turn about, and how their game code compares
- * SPDX-License-Identifier: MIT */
-#include "../app/studio.h"
-#include <dirent.h>
-#include <dlfcn.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <time.h>
-#include <unistd.h>
+ * Replays, bugs and scenes are checked by test_play.c. SPDX-License-Identifier: MIT */
+#include "host.h"
 
-static Studio st;
-static StudioHost host;
-static uint16_t px[STUDIO_W * STUDIO_H];
-static OwCanvas cv = { px, STUDIO_W, STUDIO_H };
-static StudioInput in;
-static const char *shots;
-static int fails;
-static void *io, *lib[3];
-static const SxGame *run[3];
-#define CHECK(x) do { if (!(x)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); fails++; } } while (0)
-
-/* ---------------------------------------------------------------- what the window does, without one */
-static void close_slot(int slot)
-{
-    if (!run[slot]) return;
-    if (!slot) { SxInput l = { SX_LID, 0, 0 }; int i; for (i = 0; i < 3; i++) run[0]->step(&l); }
-    run[slot]->stop();
-    dlclose(lib[slot]);
-    run[slot] = NULL;
-}
-/* a copy of the library, so one file can run in two slots */
-static const SxGame *open_slot(int i, int slot, const char **why)
-{
-    static const char *const SD[3] = { "sd/", "tmp1/", "tmp2/" };
-    char cmd[700], file[32];
-    SxGameFn fn;
-    close_slot(slot);
-    snprintf(file, sizeof(file), "./slot%d.so", slot);
-    snprintf(cmd, sizeof(cmd), "cp '%s' %s", host.g[i].file, file);
-    if (slot) { mkdir(slot == 1 ? "tmp1" : "tmp2", 0777); strcat(cmd, slot == 1 ? "; find tmp1 -mindepth 1 -delete" : "; find tmp2 -mindepth 1 -delete"); }
-    remove(file);
-    *why = "copy";
-    if (system(cmd)) return NULL;
-    lib[slot] = dlopen(file, RTLD_NOW | RTLD_LOCAL);
-    *why = "open";
-    if (!lib[slot]) { printf("%s\n", dlerror()); return NULL; }
-    *(void **)&fn = dlsym(lib[slot], "sx_game");
-    run[slot] = fn();
-    *why = "start";
-    if (!run[slot]->start(SD[slot], slot ? 1 : 1234, io)) { dlclose(lib[slot]); run[slot] = NULL; return NULL; }
-    return run[slot];
-}
-static uint32_t micro(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint32_t)(t.tv_sec * 1000000u + t.tv_nsec / 1000); }
-static void stamp(char *out, int n) { static int k; snprintf(out, (size_t)n, "test %d", ++k); }
-
-static void find(const char *dir)
-{
-    char path[700];
-    struct dirent *e;
-    DIR *d = opendir(dir);
-    SxGameFn fn;
-    void *l;
-    while (d && (e = readdir(d)) != NULL) if (strstr(e->d_name, ".so")) {
-        snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
-        l = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-        if (!l) { printf("%s\n", dlerror()); fails++; continue; }
-        *(void **)&fn = dlsym(l, "sx_game");
-        CHECK(fn && fn()->abi == SX_ABI);
-        if (fn) studio_add(&host, path, fn()->info);
-        dlclose(l);
-    }
-    if (d) closedir(d);
-    host.open = open_slot; host.close = close_slot; host.us = micro; host.stamp = stamp;
-}
-
-static void frames(int n) { while (n-- > 0) studio_frame(&st, &in, &cv); }
 static void press(uint32_t k, int n) { in.keys = k; frames(n); in.keys = 0; frames(3); }
-static void tap(int x, int y)
-{
-    in.ptr_down = in.ptr_moved = 1; in.ptr_x = x; in.ptr_y = y;
-    frames(3);
-    in.ptr_down = 0;
-    frames(3);
-    in.ptr_moved = 0;
-}
-static void shot(const char *name)
-{
-    char path[512];
-    FILE *f;
-    int i;
-    if (!shots) return;
-    snprintf(path, sizeof(path), "%s/%s.ppm", shots, name);
-    if (!(f = fopen(path, "wb"))) return;
-    fprintf(f, "P6 %d %d 255\n", STUDIO_W, STUDIO_H);
-    for (i = 0; i < STUDIO_W * STUDIO_H; i++) {
-        fputc((px[i] & 31) * 255 / 31, f); fputc((px[i] >> 5 & 31) * 255 / 31, f); fputc((px[i] >> 10 & 31) * 255 / 31, f);
-    }
-    fclose(f);
-}
 static const StudioBar *bar(const char *name)
 {
     int i;
@@ -126,25 +29,6 @@ static void colours16(void)
     CHECK(studio_to16(b, 256, a, &ch) <= 16);
 }
 
-/* a number for everything in a folder: names, sizes, contents */
-static uint32_t folder_sum(const char *dir)
-{
-    char cmd[600], b[64] = "";
-    FILE *p;
-    snprintf(cmd, sizeof(cmd), "cd '%s' && find . -type f | sort | xargs -d '\\n' cksum | cksum", dir);
-    if (!(p = popen(cmd, "r"))) return 0;
-    if (!fgets(b, sizeof(b), p)) b[0] = 0;
-    pclose(p);
-    return (uint32_t)strtoul(b, NULL, 10);
-}
-
-/* to a tab, by pressing on it as a player would */
-static void go(int tab)
-{
-    static const int X[TAB_COUNT] = { 90, 150, 215, 300, 390, 480 };
-    tap(X[tab], 8);
-    CHECK(st.tab == tab);
-}
 static int wait_test(int most)
 {
     while (st.testing && most-- > 0) frames(1);
@@ -170,16 +54,8 @@ static void print_run(const Run *r)
     printf("\n\n");
 }
 
-static int find_game(const char *name, int nth)
-{
-    int i;
-    for (i = 0; i < host.n; i++) if (!strcmp(host.g[i].name, name) && !nth--) return i;
-    return -1;
-}
-
 int main(int argc, char **argv)
 {
-    char dir[] = "/tmp/studio-test-XXXXXX", *from;
     const SxGame *g;
     const StudioBar *b;
     const char *last = "";
@@ -188,15 +64,8 @@ int main(int argc, char **argv)
 
     colours16();
     if (argc < 2) return 1;
-    io = mmap((void *)0x04000000, SX_IO_BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
-    CHECK(io == (void *)0x04000000);
-    from = realpath(argv[1], NULL);
-    if (!from) return 1;
     shots = argc > 2 && strcmp(argv[2], "-") ? realpath(argv[2], NULL) : NULL;
-    CHECK(mkdtemp(dir) && !chdir(dir) && !mkdir("sd", 0777) && !mkdir("captures", 0777));
-    find(from);
-    CHECK(host.n > 0);
-    if (fails) return 1;
+    if (!setup(argv[1])) return 1;
     if (argc > 4) {
         static Run r[2];
         const char *why;

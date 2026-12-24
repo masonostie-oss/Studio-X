@@ -605,6 +605,15 @@ static int world_tile(int32_t tx, int32_t tz, uint16_t px[256])
     return r;
 }
 static void world_close(void) { S.shut++; sx_info.world_close(); S.shut--; }
+void sx_shut(int on) { S.shut += on ? 1 : -1; }
+static int start_from(const char *dir, const uint8_t extra[SX_EXTRA], int how)
+{
+    int r;
+    S.shut += how == SX_GO_ON;
+    r = sx_info.start_from(dir, extra, how);
+    S.shut -= how == SX_GO_ON;
+    return r;
+}
 
 SX_EXPORT const SxGame *sx_game(void);
 SX_EXPORT const SxGame *sx_game(void)
@@ -625,5 +634,6 @@ SX_EXPORT const SxGame *sx_game(void)
         g.world_tile = world_tile;
         g.world_close = world_close;
     }
+    if (sx_info.step_bytes && sx_info.start_from) { g.start_from = start_from; sx_play_setup(&g); }
     return &g;
 }

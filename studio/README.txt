@@ -10,11 +10,13 @@ START
 THE TABS
   Games         pick a game, and which version of it
   Play          both screens, and the budget bars
-  Textures      every picture as the PC and the DSi have it, and in 16 colours
-  Stress test   plays the game's heaviest scenes by itself and lists what's near
-                or past a limit, and in which scene
+  Scenes        jump to a place, a time, a kit, some creatures. Save your own
+  Replays       play a recording again on any version, and see what changed
   Before/after  two versions side by side on the same buttons. "Stress test both"
                 shows what the newer one costs
+  Stress test   plays the game's heaviest scenes by itself and lists what's near
+                or past a limit, and in which scene
+  Textures      every picture as the PC and the DSi have it, and in 16 colours
   Worlds        your saved worlds as a map. Drag to move, wheel to zoom
 
 CONTROLS
@@ -25,8 +27,37 @@ CONTROLS
   START, SELECT   Enter, Tab
   Stylus          mouse on the bottom screen
   F5, F6          restart, pause
+  F7              start or stop a replay
+  F8              report a bug
   F9, F12         start or stop a clip, take a picture
   F11             full screen
+
+SCENES
+  Pick from the list, or change any row with < and > or the wheel, then "Go there".
+  It opens in a practice world, so your own worlds and the game you had open stay as
+  they were. "Back to your own worlds" in the Play tab closes it. Your scenes are
+  kept in scenes.txt by name, so they still work when a new version adds things.
+
+REPLAYS
+  In the Play tab press "Record replay" (F7), play a bit, and press it again. In the
+  Replays tab pick the version to check it on. It plays by itself, much faster than
+  you did, and compares what you would notice, once a second: where you are, health,
+  hunger, what you carry, creatures, blocks near you, the time and the weather.
+    same      it all came out alike
+    changed   it lists what, and from which second. "Watch where it changed" plays
+              both versions side by side from just before it. If the change was
+              meant, "This is right now" makes the new one the one to compare with
+    broke     it stopped, got stuck, or went over a DSi limit
+  They are kept in the "replays" folder. A world made by a newer version may not
+  open in an older one, and then it says so.
+
+REPORTING A BUG
+  Press "Report a bug" (F8) when something looks wrong. The game waits while you
+  write a line about it. It makes one .zip in the "bugs" folder with the picture,
+  your line, the world, and your moves from at least the last minute (or since you
+  opened the world), so it can be played again and fixed. Drop it on the window to
+  see it again. It works for what happens here, not for what happens on your DSi.
+  So that those moves are always there, a game played here saves every half minute.
 
 PICTURES AND CLIPS
   They go in the "captures" folder, at twice the DSi's size: both screens one over
@@ -40,8 +71,8 @@ YOUR WORLDS
   a newer version of the game may not open in an older one.
   The Worlds tab only reads. You can also drop a world's folder on the window, from
   an SD card or from the PC game.
-  The stress test and the before and after use their own empty cards (the sxtmp1
-  and sxtmp2 folders, gone when you close Studio-X), never your worlds.
+  Scenes, checks, the stress test and the before and after use their own cards (the
+  sxtmp folders and sxlast, gone when you close Studio-X), never your worlds.
 
 THE BARS
   Green is fine, amber is 85% of the limit, red is 97% or more. The white tick is
