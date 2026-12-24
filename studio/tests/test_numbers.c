@@ -203,10 +203,10 @@ int main(int argc, char **argv)
         st.num_row = i == 2 ? 14 : i == 3 ? 256 + 14 : 6;
         frames(2);
         if (i && !st.nums.t[i].group) {
-            tap(PANEL_X + 10 + (i == 4 ? 118 : 172) + 20, LIST_AT - 12);
+            tap(PANEL_X + 10 + (i == 4 ? 112 : 172) + 20, LIST_AT - 12);
             CHECK(st.num_sort == 1 && st.num_down);
             for (c = 1; c < st.num_listed; c++) if (numbers_has(&st.nums, i, st.num_list[c], 0)) CHECK(numbers_get(&st.nums, i, st.num_list[c], 0) <= numbers_get(&st.nums, i, st.num_list[c - 1], 0));
-            tap(PANEL_X + 10 + (i == 4 ? 118 : 172) + 20, LIST_AT - 12);
+            tap(PANEL_X + 10 + (i == 4 ? 112 : 172) + 20, LIST_AT - 12);
             CHECK(st.num_sort == 1 && !st.num_down);
         }
         snprintf(b, sizeof(b), "n5-table-%d", i);

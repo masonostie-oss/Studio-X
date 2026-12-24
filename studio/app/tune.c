@@ -231,12 +231,12 @@ static void table(Studio *s, OwCanvas *c, int y, int end)
 {
     const Numbers *n = &s->nums;
     const SxTable *t = &n->t[s->num_table];
-    int cols = n->cols[s->num_table], nw = t->word && cols > 3 ? 118 : NAME_W, at[SX_COLUMNS + 1], i, k, f, words = 0;
+    int cols = n->cols[s->num_table], nw = t->word && cols > 3 ? 112 : NAME_W, at[SX_COLUMNS + 1], i, k, f, words = 0;
     char b[64];
     for (k = 0; k < cols; k++) words += t->word && s->num_listed && t->word(s->num_list[0], k) != NULL;
     at[0] = X0 + nw;                                      /* a column of words is wider than one of numbers */
     for (k = 0; k < cols; k++) {
-        int all = W - 10 - nw, plain = words && words < cols && cols > 3 ? 56 : all / cols;
+        int all = W - 10 - nw, plain = words && words < cols && cols > 3 ? 50 : all / cols;
         int word = t->word && s->num_listed && t->word(s->num_list[0], k) != NULL;
         at[k + 1] = at[k] + (word && cols > 3 ? (all - plain * (cols - words)) / words : plain);
     }
