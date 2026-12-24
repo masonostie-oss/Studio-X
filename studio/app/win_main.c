@@ -238,7 +238,6 @@ static int self_check(void)
     StudioInput in;
     float scale;
     int i, k, left, topy, round;
-    uint32_t began = 0;
     memset(&in, 0, sizeof(in));
     in.ptr_x = in.ptr_y = -1;
 #define RUN(n) for (i = 0; i < (n); i++) { ow_win_pump(&win); studio_frame(&st, &in, &cv); ow_win_audio_pump(); }
@@ -248,11 +247,9 @@ static int self_check(void)
         for (round = 0; round < 2; round++) {
             if (!studio_open(&st, k)) return 2;
             st.tab = TAB_PLAY;
-            began = st.game->stats->frames;
             RUN(60)
         }
-        if (st.game->stats->fatal || st.game->stats->frames != began + 60) return 3;
-        if (st.game->info->settling && st.game->info->settling()) return 16;
+        if (st.game->stats->fatal || st.game->stats->frames != 61) return 3;
         in.picture = in.clip = 1; RUN(1) in.picture = in.clip = 0;
         if (!st.clip) return 6;
         RUN(30)

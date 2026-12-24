@@ -206,19 +206,13 @@ int studio_open(Studio *s, int i)
 {
     static const SxInput NOTHING;
     const char *why = "The game could not be opened.";
-    int16_t a[512];
-    uint32_t t;
-    int k;
     close_game(s);
     s->ntex = 0;
     s->which = i;
     if (i >= 0 && i < s->host->n) s->game = s->host->open(i, 0, &why);
     studio_fresh(s);
     if (!s->game) { s->problem = why; s->which = -1; return 0; }
-    t = s->host->us();
     s->game->step(&NOTHING);                  /* past its start-up, so every tab has something to read */
-    for (k = 0; k < 2000 && s->game->info->settling && s->game->info->settling() && !s->game->stats->fatal && s->host->us() - t < 4000000; k++) s->game->step(&NOTHING);
-    while (s->game->audio(a, 512) > 0) ;      /* nobody heard that */
     return 1;
 }
 void studio_quit(Studio *s)
