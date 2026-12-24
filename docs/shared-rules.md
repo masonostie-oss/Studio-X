@@ -13,7 +13,7 @@ Dec 18, 2026 with ow-core 0.3.0.
   The pack's 4,096 steps per turn is replaced by this.
 - **No floating point** in any game's `core/` or in ow-core. Each repo's `make test` runs a float guard.
 - **Check numbers:** every game prints at least one check number from its tests (Voxel-X `9D79E90B` and
-  sim `8C161A52`, Unit-X `c98e505e`; ow-core's own `ui check: 6FD992D3` and `audio check: 37D9D1FE`).
+  sim `8C161A52`, Unit-X `b8176368`; ow-core's own `ui check: 6FD992D3` and `audio check: 37D9D1FE`).
   A change that moves one is a behaviour change and has to be called out.
 - **Spend work units, not clock time.** Background jobs (lighting, meshes, saving) get a budget of work units a
   frame (`OwBudget`), never "until 4 ms have passed", so the same machine does the same work and a slow frame
@@ -60,10 +60,10 @@ Dec 18, 2026 with ow-core 0.3.0.
 | Fighter save | `spar.ows` | Spar-X |
 | Map | `.owm` | every game with maps |
 | Voxel world | `level.oww` with `.orr` region files | Voxel-X |
-| Replay or ghost | `.orp` | Voxel-X now, Unit-X and Civil-Auto-X next |
+| Replay or ghost | `.orp` | Voxel-X and Unit-X now, Civil-Auto-X next |
 
-`.owg` belongs to the garage. Ironfall still saves its best ghost as `best.owg`, so its next change renames
-that to `best.orp`.
+`.owg` belongs to the garage. Ironfall saved its best ghost as `best.owg` before Dec 24, 2026; it is now
+`best.orp`, and an old one is still read once.
 
 ## 4. Code layout
 - **ow-core lives in the Studio-X repo** (`ow-core/`). Each game keeps a pinned copy in its own `ow-core/`
