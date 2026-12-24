@@ -6,14 +6,26 @@
 #undef main
 #undef malloc
 #undef free
+#undef printf
+#undef fopen
+#undef remove
+#undef rename
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
 
-const char sx_game_name[] = "test", sx_game_version[] = "0";
-int sx_game_meter(int i, SxMeter *m) { (void)i; (void)m; return 0; }
-int sx_game_tex_count(void) { return 0; }
-int sx_game_tex_get(int i, SxTex *t) { (void)i; (void)t; return 0; }
+static int one_world(const char *sd, int i, SxWorld *w) { (void)sd; (void)w; return i == 0; }
+static int write_try(const char *path, SxWorld *w)       /* a game that tries to write while a world is looked at */
+{
+    FILE *f = sx_fopen(path, "wb");
+    (void)w;
+    if (f) fclose(f);
+    return !f && sx_remove(path) && sx_rename(path, "x");
+}
+static int no_tile(int32_t x, int32_t z, uint16_t *px) { (void)x; (void)z; (void)px; return 0; }
+static void nothing(void) {}
+const SxGameInfo sx_info = { .name = "test", .version = "0", .about = "", .world_list = one_world, .world_open = write_try,
+                             .world_tile = no_tile, .world_close = nothing };
 const SxGame *sx_game(void);
 
 static void (*scene)(void);
@@ -108,12 +120,46 @@ static void s_tex16(void)                     /* 16 colours, colour 0 see-throug
     glTexCoord2t16(0, 0); glVertex3v16(-2000, 2000, -8000);
 }
 
+static void s_timers(void)                                      /* from the game: its registers are its own */
+{
+    TIMER_CR(2) = TIMER_CR(3) = 0;
+    TIMER_DATA(2) = (uint16_t)(65536 - 2048);
+    TIMER_DATA(3) = 0;
+    TIMER_CR(3) = TIMER_ENABLE | TIMER_CASCADE;
+    TIMER_CR(2) = TIMER_ENABLE | TIMER_DIV_1;
+}
+
+/* a picture of 256 colours behind the 3D, moved and scaled by the registers, and one below */
+static int still = -1, still_sub;
+static void s_layers(void)
+{
+    uint8_t *p;
+    int i;
+    if (still < 0) {
+        still = bgInit(3, BgType_Bmp8, BgSize_B8_256x256, 0, 0);
+        still_sub = bgInitSub(3, BgType_Bmp8, BgSize_B8_256x256, 6, 0);
+        bgSetPriority(still, 2);
+        videoSetModeSub(MODE_5_2D | 1 << 11);
+        BG_PALETTE[0] = RGB15(1, 2, 3);
+        BG_PALETTE[1] = RGB15(0, 31, 0);
+        BG_PALETTE_SUB[1] = RGB15(0, 0, 31);
+        p = (uint8_t *)bgGetGfxPtr(still);
+        for (i = 0; i < 65536; i++) p[i] = (i & 255) < 64;      /* the left quarter */
+        p = (uint8_t *)bgGetGfxPtr(still_sub);
+        memset(p, 1, 32768);
+    }
+    REG_BG3PA = REG_BG3PD = 128;                                /* twice as big, */
+    REG_BG3X = 16 << 8;                                         /* 16 of its pixels to the left */
+    REG_BG3PA_SUB = 256; REG_BG3PD_SUB = 128;
+    videoBgDisable(0);
+}
+
 int main(void)
 {
     const SxGame *g = sx_game();
     const SxStats *s = g->stats;
     SxInput in = { 0, 0, 0 };
-    void *io = mmap((void *)0x04000000, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    void *io = mmap((void *)0x04000000, SX_IO_BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
     const uint16_t *mid = g->top + 96 * SX_W + 128;
     int i, x, n;
     int id[600];
@@ -161,18 +207,28 @@ int main(void)
     {
         static int16_t ring[1024], out[8192];
         int up = 0;
-        TIMER_CR(2) = TIMER_CR(3) = 0;
-        TIMER_DATA(2) = (uint16_t)(65536 - 2048);
-        TIMER_DATA(3) = 0;
-        TIMER_CR(3) = TIMER_ENABLE | TIMER_CASCADE;
-        TIMER_CR(2) = TIMER_ENABLE | TIMER_DIV_1;
         for (i = 0; i < 1024; i++) ring[i] = i < 512 ? 8000 : -8000;
         CHECK(soundPlaySample(ring, SoundFormat_16Bit, sizeof(ring), 16384, 127, 64, true, 0) >= 0);
-        for (i = 0; i < 10; i++) g->step(&in);
+        RUN(s_timers);
+        for (scene = NULL, i = 1; i < 10; i++) g->step(&in);
         CHECK(TIMER_DATA(3) == 2735);                    /* 560,190 cycles a frame, 2,048 a sample */
-        g->audio(out, 4096);
-        for (i = 1; i < 4096; i++) up += out[i] > 0 && out[i - 1] <= 0;
+        n = g->audio(out, 8192);
+        CHECK(n > 5000 && g->audio(out, 1) == 0);        /* all there is, once */
+        for (i = n - 4095; i < n; i++) up += out[i] > 0 && out[i - 1] <= 0;
         CHECK(up >= 1 && up <= 3);                       /* 1,024 samples at 16 kHz take 2,050 at 32 kHz */
+    }
+
+    /* the layers behind the 3D */
+    RUN(s_layers);
+    n = 96 * SX_W;
+    CHECK(g->top[n + 0] == (0x8000 | 31 << 5) && g->top[n + 95] == (0x8000 | 31 << 5) && g->top[n + 96] == (0x8000 | 1 | 2 << 5 | 3 << 10));
+    CHECK(g->bottom[n] == (0x8000 | 31 << 10) && g->bottom[191 * SX_W + 255] == (0x8000 | 31 << 10));
+
+    /* nothing can be written while a world is looked at */
+    {
+        SxWorld w;
+        CHECK(g->world_list("sd/", 0, &w) && !g->world_list("sd/", 1, &w) && g->world_open("sx-test-write", &w));
+        CHECK(fopen("sx-test-write", "rb") == NULL);
     }
 
     CHECK(sinLerp(8192) == 4096 && cosLerp(0) == 4096 && sinLerp(-8192) == -4096 && tanLerp(4096) == 4096);

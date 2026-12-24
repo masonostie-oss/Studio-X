@@ -1,118 +1,115 @@
-/* Studio-X's screens. See studio.h. SPDX-License-Identifier: MIT */
+/* Studio-X's frame, its tabs, the game picker and the preview. See studio.h. SPDX-License-Identifier: MIT */
 #include "studio.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define INK   OW_RGB(29, 30, 31)
-#define DIM   OW_RGB(17, 19, 22)
-#define PANEL OW_RGB(4, 5, 7)
-#define BACK  OW_RGB(2, 3, 4)
-#define LINE  OW_RGB(8, 10, 13)
-#define GOOD  OW_RGB(9, 23, 12)
-#define AMBER OW_RGB(30, 21, 5)
-#define RED   OW_RGB(30, 8, 7)
-#define PANEL_X (SCREEN_X + SX_W + 10)
-#define PANEL_W (STUDIO_W - PANEL_X - 8)
-
-/* the texture viewer's grid */
-#define GRID_X 8
-#define GRID_Y 46
-#define GRID_COLS 16
-#define GRID_ROWS 19
-#define CELL 20
-
 static int ran_off;                           /* texts that did not fit, for the checks */
 int studio_ran_off(void) { return ran_off; }
-static void plain(OwCanvas *c, int x, int y, const char *t, uint16_t col)
+void st_text(OwCanvas *c, int x, int y, const char *t, uint16_t col)
 {
     if (x < 0 || x + ow_text_w(t, 1) > c->w - 6) ran_off++;
     ow_text_shadow(c, x, y, t, col, 0, 1);
 }
-
-static void blit(OwCanvas *c, int x, int y, const uint16_t *px, int w, int h)
+void st_right(OwCanvas *c, int x_end, int y, const char *t, uint16_t col) { st_text(c, x_end - ow_text_w(t, 1), y, t, col); }
+void st_blit(OwCanvas *c, int x, int y, const uint16_t *px, int w, int h)
 {
     int i;
     for (i = 0; i < h; i++) memcpy(c->px + (y + i) * c->w + x, px + i * w, (size_t)w * 2);
 }
-
-void studio_init(Studio *s)
-{
-    memset(s, 0, sizeof(*s));
-    ow_ui_init(&s->ui);
-    s->sound = 1;
-}
-
-void studio_peaks_clear(Studio *s) { memset(s->peak, 0, sizeof(s->peak)); s->lost_peak = 0; }
-
-void studio_open(Studio *s, const SxGame *g)
-{
-    s->game = g;
-    s->paused = s->touching = 0;
-    s->nbar = 0;
-    s->ntex = 0;
-    if (s->sel < 0) s->sel = 0;
-    studio_peaks_clear(s);
-}
-
-/* ---------------------------------------------------------------- the budget bars */
-int studio_percent(const StudioBar *b)
-{
-    uint64_t p = b->max ? ((uint64_t)b->used * 100 + b->max / 2) / b->max : 0;
-    return p > 999 ? 999 : (int)p;
-}
-
-static void put_bar(Studio *s, const char *name, const char *unit, uint32_t used, uint32_t max, int kb, int est)
-{
-    StudioBar *b = &s->bar[s->nbar];
-    if (s->nbar >= STUDIO_BARS || !max) return;
-    snprintf(b->name, sizeof(b->name), "%s", name);
-    snprintf(b->unit, sizeof(b->unit), "%s", unit);
-    b->used = used;
-    b->max = max;
-    b->kb = kb;
-    b->estimated = est;
-    if (used > s->peak[s->nbar]) s->peak[s->nbar] = used;
-    b->peak = s->peak[s->nbar];
-    s->nbar++;
-}
-
-static void measure(Studio *s)
-{
-    const SxStats *t = s->game->stats;
-    SxMeter m;
-    int i;
-    s->nbar = 0;
-    put_bar(s, "Memory", "KB", t->prog + t->heap, SX_RAM_MAX, 1, !t->prog_measured);
-    put_bar(s, "Program", "KB", t->prog, SX_PROG_MAX, 1, !t->prog_measured);
-    put_bar(s, "Textures", "KB", t->tex_used, t->tex_max, 1, 0);
-    put_bar(s, "Texture palettes", "KB", t->pal_used, t->pal_max, 1, 0);
-    put_bar(s, "Vertices", "", (uint32_t)t->verts, SX_VERT_MAX, 0, 0);
-    put_bar(s, "Polygons", "", (uint32_t)t->polys, SX_POLY_MAX, 0, 0);
-    for (i = 0; s->nbar < STUDIO_BARS && s->game->meter && s->game->meter(i, &m); i++)
-        put_bar(s, m.name, m.unit, m.used, m.max, 0, 0);
-    if (t->lost > s->lost_peak) s->lost_peak = t->lost;
-}
-
-static void number(char *out, size_t n, uint32_t v)      /* 12,345 */
+void st_number(char *out, size_t n, uint32_t v)
 {
     if (v >= 1000000) snprintf(out, n, "%u,%03u,%03u", (unsigned)(v / 1000000), (unsigned)(v / 1000 % 1000), (unsigned)(v % 1000));
     else if (v >= 1000) snprintf(out, n, "%u,%03u", (unsigned)(v / 1000), (unsigned)(v % 1000));
     else snprintf(out, n, "%u", (unsigned)v);
 }
+uint16_t st_colour(int pc) { return pc >= STUDIO_HOT ? RED : pc >= STUDIO_WARN ? AMBER : GOOD; }
+int st_percent(uint32_t used, uint32_t max)
+{
+    uint64_t p = max ? ((uint64_t)used * 100 + max / 2) / max : 0;
+    return p > 999 ? 999 : (int)p;
+}
+void st_value(char *out, size_t n, const StudioBar *b, uint32_t v) { st_number(out, n, b->kb ? (v + 1023) / 1024 : v); }
+
+/* 1.10 is newer than 1.9 */
+static int newer(const char *a, const char *b)
+{
+    while (*a || *b) {
+        long x = strtol(a, (char **)&a, 10), y = strtol(b, (char **)&b, 10);
+        if (x != y) return x > y;
+        while (*a && (*a < '0' || *a > '9')) a++;
+        while (*b && (*b < '0' || *b > '9')) b++;
+    }
+    return 0;
+}
+int studio_add(StudioHost *h, const char *file, const SxGameInfo *info)
+{
+    int i = 0, d;
+    if (h->n >= GAMES_MAX) return 0;
+    for (; i < h->n; i++) {
+        d = strcmp(h->g[i].name, info->name);
+        if (d > 0 || (!d && newer(info->version, h->g[i].version))) break;
+    }
+    memmove(&h->g[i + 1], &h->g[i], (size_t)(h->n - i) * sizeof(h->g[0]));
+    h->n++;
+    snprintf(h->g[i].file, sizeof(h->g[i].file), "%s", file);
+    snprintf(h->g[i].name, sizeof(h->g[i].name), "%.31s", info->name);
+    snprintf(h->g[i].version, sizeof(h->g[i].version), "%.19s", info->version);
+    snprintf(h->g[i].about, sizeof(h->g[i].about), "%.63s", info->about);
+    return 1;
+}
+
+void studio_init(Studio *s, StudioHost *h)
+{
+    memset(s, 0, sizeof(*s));
+    ow_ui_init(&s->ui);
+    s->host = h;
+    s->sound = 1;
+    s->which = -1;
+    s->pair_i[0] = s->pair_i[1] = s->stress_i = -1;
+}
+
+void studio_say(Studio *s, const char *t) { snprintf(s->toast, sizeof(s->toast), "%s", t); s->toast_ms = 4000; }
+
+/* ---------------------------------------------------------------- the budget bars */
+static int add_bar(StudioBar *bar, int n, const char *name, const char *unit, uint32_t used, uint32_t max, int kb, int est)
+{
+    if (n >= STUDIO_BARS || !max) return n;
+    snprintf(bar[n].name, sizeof(bar[n].name), "%s", name);
+    snprintf(bar[n].unit, sizeof(bar[n].unit), "%s", unit);
+    bar[n].used = used;
+    bar[n].max = max;
+    bar[n].kb = kb;
+    bar[n].estimated = est;
+    return n + 1;
+}
+int st_measure(const SxGame *g, StudioBar bar[STUDIO_BARS])
+{
+    const SxStats *t = g->stats;
+    SxMeter m;
+    int i, n = 0;
+    n = add_bar(bar, n, "Memory", "KB", t->prog + t->heap, SX_RAM_MAX, 1, !t->prog_measured);
+    n = add_bar(bar, n, "Program", "KB", t->prog, SX_PROG_MAX, 1, !t->prog_measured);
+    n = add_bar(bar, n, "Textures", "KB", t->tex_used, t->tex_max, 1, 0);
+    n = add_bar(bar, n, "Texture palettes", "KB", t->pal_used, t->pal_max, 1, 0);
+    n = add_bar(bar, n, "Vertices", "", (uint32_t)t->verts, SX_VERT_MAX, 0, 0);
+    n = add_bar(bar, n, "Polygons", "", (uint32_t)t->polys, SX_POLY_MAX, 0, 0);
+    for (i = 0; g->info->meter && g->info->meter(i, &m); i++) n = add_bar(bar, n, m.name, m.unit, m.used, m.max, 0, 0);
+    return n;
+}
+static void peaks_clear(Studio *s) { memset(s->peak, 0, sizeof(s->peak)); s->lost_peak = 0; }
 
 static void draw_bar(OwCanvas *c, const StudioBar *b, int x, int y, int w)
 {
     char t[64], u[16], m[16];
-    int pc = studio_percent(b), in = w - 2, fill, tick;
-    uint32_t d = b->kb ? 1024 : 1;
-    uint16_t col = pc >= STUDIO_HOT ? RED : pc >= STUDIO_WARN ? AMBER : GOOD;
+    int pc = st_percent(b->used, b->max), in = w - 2, fill, tick;
+    uint16_t col = st_colour(pc);
     snprintf(t, sizeof(t), "%s%s", b->name, b->estimated ? " (estimate)" : "");
-    plain(c, x, y, t, INK);
-    number(u, sizeof(u), (b->used + d - 1) / d);
-    number(m, sizeof(m), b->max / d);
+    st_text(c, x, y, t, INK);
+    st_value(u, sizeof(u), b, b->used);
+    st_value(m, sizeof(m), b, b->max);
     snprintf(t, sizeof(t), "%s of %s%s%s  %3d%%", u, m, b->unit[0] ? " " : "", b->unit, pc);
-    plain(c, x + w - ow_text_w(t, 1), y, t, pc >= STUDIO_WARN ? col : DIM);
+    st_right(c, x + w, y, t, pc >= STUDIO_WARN ? col : DIM);
     ow_fill(c, x, y + 11, w, 8, LINE);
     ow_fill(c, x + 1, y + 12, in, 6, BACK);
     fill = (int)((uint64_t)(b->used < b->max ? b->used : b->max) * (unsigned)in / b->max);
@@ -122,241 +119,300 @@ static void draw_bar(OwCanvas *c, const StudioBar *b, int x, int y, int w)
 }
 
 /* one line for the tightest thing, or what went wrong */
-static uint16_t warning(const Studio *s, char *a, char *b, size_t n)
+static uint16_t warning(const Studio *s, char *a, size_t n)
 {
     const SxStats *t = s->game->stats;
     int i, worst = -1, pc = 0;
-    b[0] = 0;
-    if (t->fatal) { snprintf(a, n, "The game stopped: %.44s", t->fatal); return RED; }
+    if (t->fatal) { snprintf(a, n, "The game stopped: %.60s", t->fatal); return RED; }
     if (t->heap_refused) {
         snprintf(a, n, "Out of memory: %u KB more was asked for.", (unsigned)((t->heap_refused + 1023) / 1024));
         return RED;
     }
     if (s->lost_peak) {
-        snprintf(a, n, "Too much to draw: up to %d polygons were", s->lost_peak);
-        snprintf(b, n, "left out of a frame, as on a DSi.");
+        snprintf(a, n, "Too much to draw: up to %d polygons left out of a frame, as on a DSi.", s->lost_peak);
         return RED;
     }
-    for (i = 0; i < s->nbar; i++) if (studio_percent(&s->bar[i]) > pc) { pc = studio_percent(&s->bar[i]); worst = i; }
+    for (i = 0; i < s->nbar; i++) {
+        int p = st_percent(s->bar[i].used, s->bar[i].max);
+        if (p > pc) { pc = p; worst = i; }
+    }
     if (worst >= 0 && pc >= STUDIO_WARN) {
         snprintf(a, n, "%s: %s its limit, %d%% used.", s->bar[worst].name, pc >= 100 ? "past" : pc >= STUDIO_HOT ? "right at" : "getting near", pc);
-        return pc >= STUDIO_HOT ? RED : AMBER;
+        return st_colour(pc);
     }
-    if (t->unsupported) { snprintf(a, n, "Not shown: %.46s.", t->unsupported); return AMBER; }
+    if (t->unsupported) { snprintf(a, n, "Not shown: %.60s.", t->unsupported); return AMBER; }
     snprintf(a, n, "Everything fits.");
     return GOOD;
 }
 
+/* ---------------------------------------------------------------- opening games */
+static void stop_clip(Studio *s)
+{
+    int secs;
+    char b[96];
+    if (!s->clip) return;
+    secs = clip_seconds(s->clip);
+    if (clip_end(s->clip)) snprintf(b, sizeof(b), "Clip saved, %d seconds: %.60s", secs, s->saved);
+    else snprintf(b, sizeof(b), "The clip could not be finished. Is the disk full?");
+    s->clip = NULL;
+    studio_say(s, b);
+}
+
+int studio_open(Studio *s, int i)
+{
+    static const SxInput NOTHING;
+    const char *why = "The game could not be opened.";
+    stop_clip(s);
+    worlds_forget(s);
+    if (s->game) s->host->close(0);
+    s->game = NULL;
+    s->paused = s->touching = s->nbar = s->ntex = 0;
+    s->snd_w = s->snd_r = 0;
+    peaks_clear(s);
+    s->which = i;
+    if (i >= 0 && i < s->host->n) s->game = s->host->open(i, 0, &why);
+    if (!s->game) { s->problem = why; s->which = -1; return 0; }
+    s->game->step(&NOTHING);                  /* past its start-up, so every tab has something to read */
+    return 1;
+}
+void studio_quit(Studio *s)
+{
+    stop_clip(s);
+    picker_leave(s);
+    compare_leave(s);
+    worlds_forget(s);
+    if (s->game) s->host->close(0);
+    s->game = NULL;
+}
+
+/* ---------------------------------------------------------------- the picker: a card a game, its versions as buttons */
+#define CARD_W 254
+#define CARD_H 196
+#define PIC_H 130                             /* the middle of the top screen */
+static int first_of(const StudioHost *h, int i)          /* the first library of the same game */
+{
+    int k;
+    for (k = 0; k < i; k++) if (!strcmp(h->g[k].name, h->g[i].name)) return k;
+    return i;
+}
+void picker_leave(Studio *s)
+{
+    if (s->cover_g) s->host->close(1);
+    s->cover_g = NULL;
+}
+/* plays the next game on a copy, some frames at a time, up to the moment for its picture */
+static void make_covers(Studio *s)
+{
+    StudioHost *h = s->host;
+    uint32_t t = h->us();
+    const char *why;
+    while (s->covers < h->n && first_of(h, s->covers) != s->covers) s->covers++;
+    if (s->covers >= h->n) return;
+    if (!s->cover_g) {
+        if (!(s->cover_g = h->open(s->covers, 1, &why))) { s->covers++; return; }
+        s->cover_scene = s->cover_g->info->cover && s->cover_g->info->scene ? -1 : 1;
+        s->cover_frame = 0;
+    }
+    do {
+        const SxGame *g = s->cover_g;
+        SxInput in;
+        int i = s->cover_frame++, over = g->stats->fatal != NULL;
+        memset(&in, 0, sizeof(in));
+        if (s->cover_scene > 0) over |= i >= 60;                       /* its title */
+        else {
+            int k = g->info->scene(s->cover_scene, i, &in);
+            if (s->cover_scene < 0 && !k) { s->cover_scene = s->cover_frame = 0; continue; }
+            if (!s->cover_scene) over |= !k;
+            over |= i > 20000 || (!s->cover_scene && k == 2 && ++s->cover_ready >= g->info->cover);
+        }
+        if (over) {
+            uint16_t *px = (uint16_t *)malloc(SX_W * SX_H * 2);
+            if (px) memcpy(px, g->top, SX_W * SX_H * 2);
+            s->cover[s->covers++] = px;
+            s->cover_ready = 0;
+            picker_leave(s);
+            return;
+        }
+        g->step(&in);
+    } while (h->us() - t < 10000);
+}
+void picker_tab(Studio *s, const StudioInput *in, OwCanvas *c)
+{
+    const StudioHost *h = s->host;
+    char b[40];
+    int i, k, n = 0, rows;
+    if (!h->n) {
+        st_text(c, 24, 60, "No games found.", INK);
+        st_text(c, 24, 76, "Games go in the \"games\" folder beside Studio-X.exe.", DIM);
+        return;
+    }
+    make_covers(s);
+    st_text(c, 10, 28, "Pick a game to play its DSi version here.", INK);
+    for (i = 0; i < h->n; i++) n += first_of(h, i) == i;
+    rows = (n + 2) / 3;
+    s->picker_scroll -= in->wheel;
+    if (s->picker_scroll > rows - 2) s->picker_scroll = rows - 2;
+    if (s->picker_scroll < 0) s->picker_scroll = 0;
+    for (i = n = 0; i < h->n; i++) {
+        int x, y, bx;
+        if (first_of(h, i) != i) continue;
+        x = 10 + n % 3 * (CARD_W + 9);
+        y = 44 + (n / 3 - s->picker_scroll) * (CARD_H - 2);
+        n++;
+        if (y < 44 || y + CARD_H - 6 > STUDIO_H) continue;
+        ow_fill(c, x, y, CARD_W, CARD_H - 8, PANEL);
+        if (s->cover[i]) {
+            for (k = 0; k < PIC_H; k++) memcpy(c->px + (y + 2 + k) * c->w + x + 2, s->cover[i] + (k + (SX_H - PIC_H) / 2) * SX_W + 3, (CARD_W - 4) * 2);
+        } else {
+            ow_fill(c, x + 2, y + 2, CARD_W - 4, PIC_H, BACK);
+            if (s->covers <= i) st_text(c, x + 8, y + 8, "Taking its picture...", DIM);
+        }
+        st_text(c, x + 8, y + PIC_H + 7, h->g[i].name, INK);
+        if (s->which >= 0 && !strcmp(h->g[s->which].name, h->g[i].name)) st_right(c, x + CARD_W - 8, y + PIC_H + 7, "open", GOOD);
+        snprintf(b, sizeof(b), "%.38s", h->g[i].about);
+        st_text(c, x + 8, y + PIC_H + 19, b, DIM);
+        for (k = i, bx = x + 6; k < h->n && bx < x + CARD_W - 50; k++) {
+            int w;
+            if (strcmp(h->g[k].name, h->g[i].name)) continue;
+            w = ow_text_w(h->g[k].version, 1) + 16;
+            if (ow_ui_button_lit(&s->ui, c, bx, y + PIC_H + 33, w, 20, h->g[k].version, k == s->which)) {
+                if (k == s->which && s->game) s->tab = TAB_PLAY;
+                else if (studio_open(s, k)) s->tab = TAB_PLAY;
+                else studio_say(s, s->problem);
+            }
+            bx += w + 4;
+        }
+        if (s->ui.released && ow_ui_tapped(&s->ui, x, y, CARD_W, PIC_H + 30)) {     /* the picture: the newest */
+            if ((s->which >= 0 && s->game && !strcmp(h->g[s->which].name, h->g[i].name)) || studio_open(s, i)) s->tab = TAB_PLAY;
+            else studio_say(s, s->problem);
+        }
+    }
+}
+
 /* ---------------------------------------------------------------- the preview */
-static void preview(Studio *s, OwCanvas *c)
+static void take_picture(Studio *s)
+{
+    char when[32], b[96];
+    s->host->stamp(when, sizeof(when));
+    snprintf(s->saved, sizeof(s->saved), "captures/%.20s %.20s.png", s->game->info->name, when);
+    snprintf(b, sizeof(b), "%s: %.70s", cap_picture(s->saved, s->game->top, s->game->bottom, s->layout) ? "Picture saved" : "Could not save", s->saved);
+    studio_say(s, b);
+}
+static void toggle_clip(Studio *s)
+{
+    char when[32];
+    if (s->clip) { stop_clip(s); return; }
+    s->host->stamp(when, sizeof(when));
+    snprintf(s->saved, sizeof(s->saved), "captures/%.20s %.20s.avi", s->game->info->name, when);
+    s->clip = clip_start(s->saved, s->layout, SX_AUDIO_RATE);
+    if (!s->clip) studio_say(s, "The clip could not be started. Is the folder writable?");
+}
+
+/* the frame just played: its sound to the window's queue, and both to a clip being made */
+static void after_step(Studio *s)
+{
+    static int16_t a[2048];
+    int n = s->game->audio(a, 2048), i;
+    for (i = 0; i < n; i++) {
+        if (s->snd_w - s->snd_r >= 8192) s->snd_r++;
+        s->snd[s->snd_w++ % 8192] = a[i];
+    }
+    if (s->clip && !clip_frame(s->clip, s->game->top, s->game->bottom, a, n)) stop_clip(s);
+}
+int studio_sound(Studio *s, int16_t *out, int n)
+{
+    int i, play = s->sound && s->game && !s->paused && s->tab == TAB_PLAY;
+    if (s->snd_w - s->snd_r > (uint32_t)n + 3000) s->snd_r = s->snd_w - (uint32_t)n - 1000;    /* too far behind: catch up */
+    for (i = 0; i < n; i++) {
+        out[i] = 0;
+        if (s->snd_r != s->snd_w) { int16_t v = s->snd[s->snd_r++ % 8192]; if (play) out[i] = v; }
+    }
+    return play;
+}
+
+static void preview(Studio *s, const StudioInput *in, OwCanvas *c)
 {
     static const char *const KEYS[][2] = {
         { "Arrows, WASD", "D-pad" }, { "Space  Shift", "A  B" }, { "R  F", "X  Y" }, { "Q  E", "L  R" },
-        { "Enter  Tab", "START  SELECT" }, { "Mouse", "Stylus" } };
-    char a[96], b[96];
-    int i, y = TOP_Y, x = PANEL_X + 8, w = PANEL_W - 16;
+        { "Enter  Tab", "START  SELECT" }, { "Mouse", "Stylus" }, { "F5  F6", "Restart, pause" }, { "F9  F12", "Clip, picture" } };
+    char a[120];
+    int i, y = TOP_Y, x = PANEL_X + 10, w = PANEL_W - 20;
     uint16_t col;
-    blit(c, SCREEN_X, TOP_Y, s->game->top, SX_W, SX_H);
-    blit(c, SCREEN_X, BOTTOM_Y, s->game->bottom, SX_W, SX_H);
+    if (in->picture) take_picture(s);
+    if (in->clip) toggle_clip(s);
+    st_blit(c, SCREEN_X, TOP_Y, s->game->top, SX_W, SX_H);
+    st_blit(c, SCREEN_X, BOTTOM_Y, s->game->bottom, SX_W, SX_H);
+    s->nbar = st_measure(s->game, s->bar);
+    if (s->game->stats->lost > s->lost_peak) s->lost_peak = s->game->stats->lost;
+    for (i = 0; i < s->nbar; i++) {
+        if (s->bar[i].used > s->peak[i]) s->peak[i] = s->bar[i].used;
+        s->bar[i].peak = s->peak[i];
+    }
 
-    ow_fill(c, PANEL_X, y, PANEL_W, SX_H * 2 + 6, PANEL);
-    plain(c, x, y + 7, "DSi budget", INK);
-    if (ow_ui_button(&s->ui, c, x + w - 84, y + 3, 84, 18, "Clear peaks")) studio_peaks_clear(s);
+    ow_fill(c, PANEL_X, y, PANEL_W, BODY_H, PANEL);
+    st_text(c, x, y + 7, "DSi budget", INK);
+    if (ow_ui_button(&s->ui, c, x + w - 84, y + 3, 84, 18, "Clear peaks")) peaks_clear(s);
     y += 26;
-    for (i = 0; i < s->nbar; i++, y += 25) draw_bar(c, &s->bar[i], x, y, w);
-    col = warning(s, a, b, sizeof(a));
-    ow_fill(c, x, y + 2, 3, 22, col);
-    plain(c, x + 9, y + (b[0] ? 3 : 8), a, col);
-    if (b[0]) plain(c, x + 9, y + 13, b, col);
+    for (i = 0; i < s->nbar; i++, y += 24) draw_bar(c, &s->bar[i], x, y, w);
+    col = warning(s, a, sizeof(a));
+    ow_fill(c, x, y + 1, 3, 12, col);
+    st_text(c, x + 9, y + 2, a, col);
 
-    y = TOP_Y + SX_H * 2 + 6 - 154;
-    if (ow_ui_button(&s->ui, c, x, y, 84, 20, s->paused ? "Go on" : "Pause")) s->paused = !s->paused;
-    if (ow_ui_button(&s->ui, c, x + 90, y, 84, 20, "Restart")) s->want_restart = 1;
-    if (ow_ui_button(&s->ui, c, x + 180, y, 96, 20, s->sound ? "Sound is on" : "Sound is off")) s->sound = !s->sound;
+    y = TOP_Y + BODY_H - 144;
+    if (ow_ui_button(&s->ui, c, x, y, 70, 20, s->paused ? "Go on" : "Pause")) s->paused = !s->paused;
+    if (ow_ui_button(&s->ui, c, x + 75, y, 70, 20, "Restart") || in->restart) { if (!studio_open(s, s->which)) studio_say(s, s->problem); return; }
+    if (ow_ui_button(&s->ui, c, x + 150, y, 60, 20, s->sound ? "Sound" : "Muted")) s->sound = !s->sound;
+    if (ow_ui_button(&s->ui, c, x + 226, y, 70, 20, "Picture")) take_picture(s);
+    if (s->clip) snprintf(a, sizeof(a), "Stop %d:%02d", clip_seconds(s->clip) / 60, clip_seconds(s->clip) % 60);
+    else snprintf(a, sizeof(a), "Record");
+    if (ow_ui_button_lit(&s->ui, c, x + 301, y, 84, 20, a, !!s->clip)) toggle_clip(s);
+    if (ow_ui_button(&s->ui, c, x + 390, y, w - 390, 20, CAP_LAYOUT_NAME[s->layout])) {
+        if (s->clip) studio_say(s, "Stop the clip first, then change its layout.");
+        else s->layout = (s->layout + 1) % CAP_LAYOUTS;
+    }
     y += 28;
-    for (i = 0; i < 6; i++) {
-        plain(c, x + (i % 2) * 170, y + i / 2 * 12, KEYS[i][0], DIM);
-        plain(c, x + (i % 2) * 170 + 80, y + i / 2 * 12, KEYS[i][1], INK);
+    for (i = 0; i < 8; i++) {
+        st_text(c, x + i % 2 * 250, y + i / 2 * 12, KEYS[i][0], DIM);
+        st_text(c, x + i % 2 * 250 + 90, y + i / 2 * 12, KEYS[i][1], INK);
     }
-    y += 44;
+    y += 56;
     ow_fill(c, x, y - 4, w, 1, LINE);
-    plain(c, x, y, "Counted here, from the game's own DSi code. Edges and", DIM);
-    plain(c, x, y + 11, "colours are close to a DSi's, not exact. Memory is", DIM);
-    plain(c, x, y + 22, s->game->stats->prog_measured ? "worked out on PC; Program is the real DSi build's size." :
-                        "worked out on PC, and Program is a rough estimate.", DIM);
-    plain(c, x, y + 33, "Speed is a PC's, so the game's own fps reading means", DIM);
-    plain(c, x, y + 44, "nothing here. Only your DSi can tell you that.", DIM);
-}
-
-/* ---------------------------------------------------------------- textures */
-int studio_to16(const uint16_t *px, int n, uint16_t *out, int *changed)
-{
-    typedef struct { int r, g, b, n, to; } Col;          /* sums over its n pixels; to = joined to that one */
-    static Col k[SX_TEX_SIDE * SX_TEX_SIDE];
-    static uint16_t key[SX_TEX_SIDE * SX_TEX_SIDE];
-    int i, j, m = 0, clear = 0, left, most;
-    *changed = 0;
-    if (n > SX_TEX_SIDE * SX_TEX_SIDE) n = SX_TEX_SIDE * SX_TEX_SIDE;
-    for (i = 0; i < n; i++) {
-        if (!(px[i] & 0x8000)) { clear = 1; continue; }
-        for (j = 0; j < m && key[j] != px[i]; j++) ;
-        if (j == m) { key[m] = px[i]; memset(&k[m], 0, sizeof(k[m])); k[m].to = m; m++; }
-        k[j].r += px[i] & 31; k[j].g += px[i] >> 5 & 31; k[j].b += px[i] >> 10 & 31;
-        k[j].n++;
-    }
-    most = 16 - clear;
-    for (left = m; left > most; left--) {
-        int bi = 0, bj = 0;
-        double best = 1e30;
-        for (i = 0; i < m; i++) if (k[i].to == i) for (j = i + 1; j < m; j++) if (k[j].to == j) {
-            double r = (double)k[i].r / k[i].n - (double)k[j].r / k[j].n, g = (double)k[i].g / k[i].n - (double)k[j].g / k[j].n,
-                   b = (double)k[i].b / k[i].n - (double)k[j].b / k[j].n;
-            /* how much joining them moves their pixels; green shows most, blue least */
-            double d = (3 * r * r + 6 * g * g + b * b) * k[i].n * k[j].n / (k[i].n + k[j].n);
-            if (d < best) { best = d; bi = i; bj = j; }
-        }
-        k[bi].r += k[bj].r; k[bi].g += k[bj].g; k[bi].b += k[bj].b; k[bi].n += k[bj].n;
-        k[bj].to = bi;
-    }
-    for (i = 0; i < n; i++) {
-        out[i] = 0;
-        if (!(px[i] & 0x8000)) continue;
-        for (j = 0; key[j] != px[i]; j++) ;
-        while (k[j].to != j) j = k[j].to;
-        out[i] = OW_RGB((k[j].r + k[j].n / 2) / k[j].n, (k[j].g + k[j].n / 2) / k[j].n, (k[j].b + k[j].n / 2) / k[j].n);
-        *changed += out[i] != px[i];
-    }
-    return m + clear;
-}
-
-void studio_load_textures(Studio *s)
-{
-    int i, n = s->game && s->game->tex_count ? s->game->tex_count() : 0;
-    StudioTex *t = n ? (StudioTex *)realloc(s->tex, (size_t)n * sizeof(StudioTex)) : NULL;
-    s->ntex = 0;
-    s->dsi_total = s->dsi16_total = 0;
-    if (!t) return;
-    s->tex = t;
-    for (i = 0; i < n; i++) {
-        t = &s->tex[i];
-        if (!s->game->tex_get(i, &t->t)) break;
-        t->colours = studio_to16(t->t.pc, t->t.w * t->t.h, t->c16, &t->changed);
-        s->dsi_total += (uint32_t)(t->t.dsi_bytes + t->t.dsi_pal_bytes);
-        s->dsi16_total += (uint32_t)(t->t.w * t->t.h / 2 + 32);
-    }
-    s->ntex = i;
-    if (s->sel >= s->ntex) s->sel = 0;
-}
-
-/* one picture, each texel z by z, over a check pattern where it is see-through */
-static void picture(OwCanvas *c, int x, int y, const uint16_t *px, int w, int h, int z, uint16_t tint)
-{
-    int i, j;
-    for (j = 0; j < h; j++) for (i = 0; i < w; i++) {
-        uint16_t v = px[j * w + i];
-        if (!(v & 0x8000)) v = ((i / 2 + j / 2) & 1) ? OW_RGB(8, 8, 9) : OW_RGB(6, 6, 7);
-        else if (tint) v = OW_RGB((v & 31) * (tint & 31) / 31, (v >> 5 & 31) * (tint >> 5 & 31) / 31, (v >> 10 & 31) * (tint >> 10 & 31) / 31);
-        ow_fill(c, x + i * z, y + j * z, z, z, v);
-    }
-}
-
-static void textures(Studio *s, const StudioInput *in, OwCanvas *c)
-{
-    char b[96], u[16], v[16];
-    const StudioTex *t;
-    int i, rows, x = GRID_X + GRID_COLS * CELL + 14, w = STUDIO_W - x - 8, y, z;
-    if (!s->ntex) studio_load_textures(s);
-    if (!s->ntex) { plain(c, 8, 60, "This game has no pictures to show here yet.", INK); return; }
-    rows = (s->ntex + GRID_COLS - 1) / GRID_COLS;
-    if (in->dx || in->dy) {
-        i = s->sel + in->dx + in->dy * GRID_COLS;
-        if (i >= 0 && i < s->ntex) s->sel = i;
-        if (s->sel / GRID_COLS < s->scroll) s->scroll = s->sel / GRID_COLS;
-        if (s->sel / GRID_COLS >= s->scroll + GRID_ROWS) s->scroll = s->sel / GRID_COLS - GRID_ROWS + 1;
-    }
-    s->scroll -= in->wheel * 2;
-    if (s->scroll > rows - GRID_ROWS) s->scroll = rows - GRID_ROWS;
-    if (s->scroll < 0) s->scroll = 0;
-
-    snprintf(b, sizeof(b), "%d. A dot: 16 colours would change it. Scroll down.", s->ntex);
-    plain(c, GRID_X, TOP_Y + 5, b, DIM);
-    ow_fill(c, GRID_X - 2, GRID_Y - 2, GRID_COLS * CELL + 4, GRID_ROWS * CELL + 4, PANEL);
-    for (i = s->scroll * GRID_COLS; i < s->ntex && i < (s->scroll + GRID_ROWS) * GRID_COLS; i++) {
-        int gx = GRID_X + i % GRID_COLS * CELL, gy = GRID_Y + (i / GRID_COLS - s->scroll) * CELL;
-        t = &s->tex[i];
-        if (s->ui.released && ow_ui_tapped(&s->ui, gx, gy, CELL, CELL)) s->sel = i;
-        if (t->t.w <= 16 && t->t.h <= 16)
-            picture(c, gx + 2, gy + 2, s->show16 ? t->c16 : t->t.has_dsi ? t->t.dsi : t->t.pc, t->t.w, t->t.h, 1, t->t.tint);
-        if (t->changed) ow_fill(c, gx + CELL - 4, gy + 1, 3, 3, AMBER);
-        if (i == s->sel) ow_outline(c, gx, gy, CELL, CELL, INK);
-    }
-
-    t = &s->tex[s->sel];
-    y = TOP_Y;
-    ow_fill(c, x - 4, y, w + 8, SX_H * 2 + 6, PANEL);
-    plain(c, x + 4, y + 7, t->t.name, INK);
-    y += 26;
-    z = 128 / (t->t.w > t->t.h ? t->t.w : t->t.h);
-    plain(c, x + 4, y, "PC", INK);
-    plain(c, x + 144, y, s->show16 ? "DSi, 16 colours" : "DSi now", INK);
-    y += 13;
-    picture(c, x + 4, y, t->t.pc, t->t.w, t->t.h, z, t->t.tint);
-    if (s->show16 || t->t.has_dsi) picture(c, x + 144, y, s->show16 ? t->c16 : t->t.dsi, t->t.w, t->t.h, z, t->t.tint);
-    else plain(c, x + 150, y + 58, "Not loaded yet", DIM);
-    y += 136;
-    if (ow_ui_button_lit(&s->ui, c, x + 4, y, 128, 20, "DSi as it is now", !s->show16)) s->show16 = 0;
-    if (ow_ui_button_lit(&s->ui, c, x + 144, y, 128, 20, "Try 16 colours", s->show16)) s->show16 = 1;
-    y += 30;
-    snprintf(b, sizeof(b), "%d by %d, %d colours%s", t->t.w, t->t.h, t->colours, t->t.tint ? ", tinted by the game" : "");
-    plain(c, x + 4, y, b, INK);
-    y += 14;
-    if (t->t.has_dsi) {
-        snprintf(b, sizeof(b), "DSi now: %s, %d bytes", t->t.dsi_format, t->t.dsi_bytes + t->t.dsi_pal_bytes);
-        plain(c, x + 4, y, b, INK);
-        y += 14;
-    }
-    snprintf(b, sizeof(b), "With 16 colours: %d bytes, and %d of %d", t->t.w * t->t.h / 2 + 32, t->changed, t->t.w * t->t.h);
-    plain(c, x + 4, y, b, INK);
-    plain(c, x + 4, y + 11, "pixels change colour", INK);
-    y += 32;
-    ow_fill(c, x + 4, y - 5, w - 8, 1, LINE);
-    number(u, sizeof(u), (s->dsi_total + 1023) / 1024);
-    number(v, sizeof(v), (s->dsi16_total + 1023) / 1024);
-    snprintf(b, sizeof(b), "All of these now: %s KB", u);
-    plain(c, x + 4, y, b, INK);
-    snprintf(b, sizeof(b), "With 16 colours each: about %s KB (estimate)", v);
-    plain(c, x + 4, y + 13, b, INK);
-    y += 34;
-    ow_fill(c, x + 4, y - 5, w - 8, 1, LINE);
-    plain(c, x + 4, y, "\"Try 16 colours\" is Studio-X's own quick", DIM);
-    plain(c, x + 4, y + 11, "conversion, to see which pictures suffer.", DIM);
-    plain(c, x + 4, y + 22, "The game's own version may look better.", DIM);
+    st_text(c, x, y + 1, "Counted from the game's own DSi code. Edges and colours are close to a DSi's,", DIM);
+    st_text(c, x, y + 12, s->game->stats->prog_measured ? "not exact. Memory is worked out on PC; Program is the real DSi build's size." :
+                          "not exact. Memory is worked out on PC, and Program is a rough estimate.", DIM);
+    st_text(c, x, y + 23, "Speed is a PC's, so the game's own fps reading means nothing here. Only your", DIM);
+    st_text(c, x, y + 34, "DSi can tell you that.", DIM);
 }
 
 /* ---------------------------------------------------------------- a frame */
+static int over_bottom(const StudioInput *in, int sx)
+{
+    return in->ptr_x >= sx && in->ptr_x < sx + SX_W && in->ptr_y >= BOTTOM_Y && in->ptr_y < BOTTOM_Y + SX_H;
+}
 void studio_frame(Studio *s, const StudioInput *in, OwCanvas *c)
 {
+    static const char *const TABS[TAB_COUNT] = { "Games", "Play", "Textures", "Stress test", "Before/after", "Worlds" };
+    static const int TAB_W[TAB_COUNT] = { 56, 50, 72, 88, 94, 62 };
     OwUiInput u;
     char b[64];
-    int over = in->ptr_x >= SCREEN_X && in->ptr_x < SCREEN_X + SX_W && in->ptr_y >= BOTTOM_Y && in->ptr_y < BOTTOM_Y + SX_H, x;
+    int i, x, was = s->tab;
 
-    if (in->restart) s->want_restart = 1;
-    if (in->pause) s->paused = !s->paused;
-    if (in->tab) s->tab = !s->tab;
+    if (in->pause && s->tab == TAB_PLAY) s->paused = !s->paused;
     if (!in->ptr_down) s->touching = 0;
-    else if (!s->ui.was_down && over && !s->tab) s->touching = 1;     /* a press that began on the bottom screen */
-
-    if (s->game) {
-        if (!s->tab && !s->paused) {
-            SxInput g;
-            g.keys = in->keys & ~(uint32_t)SX_TOUCH;
-            if (s->touching) g.keys |= SX_TOUCH;
-            g.touch_x = in->ptr_x - SCREEN_X;
-            g.touch_y = in->ptr_y - BOTTOM_Y;
-            s->game->step(&g);
-        }
-        measure(s);
+    else if (!s->ui.was_down) {                          /* a press that began on a bottom screen */
+        if ((s->tab == TAB_PLAY || s->tab == TAB_COMPARE) && over_bottom(in, SCREEN_X)) s->touching = 1;
+        else if (s->tab == TAB_COMPARE && over_bottom(in, SCREEN2_X)) s->touching = 2;
     }
+    if (s->game && s->tab == TAB_PLAY && !s->paused) {
+        SxInput g;
+        g.keys = in->keys & ~(uint32_t)SX_TOUCH;
+        if (s->touching) g.keys |= SX_TOUCH;
+        g.touch_x = in->ptr_x - SCREEN_X;
+        g.touch_y = in->ptr_y - BOTTOM_Y;
+        s->game->step(&g);
+        after_step(s);
+    }
+    if (in->dropped && in->dropped[0]) s->tab = TAB_WORLDS;
 
     memset(&u, 0, sizeof(u));
     u.ptr_down = in->ptr_down && !s->touching;
@@ -366,19 +422,30 @@ void studio_frame(Studio *s, const StudioInput *in, OwCanvas *c)
     ow_ui_begin(&s->ui, &u);
     ow_fill(c, 0, 0, c->w, c->h, BACK);
     ow_fill(c, 0, 0, c->w, 20, PANEL);
-    plain(c, 8, 5, "STUDIO-X", INK);
+    st_text(c, 8, 5, "STUDIO-X", INK);
+    for (i = 0, x = 70; i < TAB_COUNT; x += TAB_W[i++] + 3)
+        if (ow_ui_button_lit(&s->ui, c, x, 1, TAB_W[i], 18, TABS[i], s->tab == i)) s->tab = i;
     if (s->game) {
-        if (ow_ui_button_lit(&s->ui, c, 76, 1, 70, 18, "Preview", !s->tab)) s->tab = 0;
-        if (ow_ui_button_lit(&s->ui, c, 150, 1, 70, 18, "Textures", s->tab)) s->tab = 1;
-        snprintf(b, sizeof(b), "%.24s %.12s%s", s->game->name, s->game->version, s->paused ? "  PAUSED" : "");
-        x = c->w - 8 - ow_text_w(b, 1);
-        plain(c, x, 5, b, INK);
-        if (s->ngames > 1 && ow_ui_button(&s->ui, c, x - 82, 1, 74, 18, "Next game")) s->want_game = (s->which + 1) % s->ngames + 1;
-        if (s->tab) textures(s, in, c);
-        else preview(s, c);
-    } else {
-        plain(c, 24, 60, s->problem ? s->problem : "No game is open.", INK);
-        plain(c, 24, 76, "Games go in the \"games\" folder beside Studio-X.exe.", DIM);
+        snprintf(b, sizeof(b), "%.24s %.12s%s", s->game->info->name, s->game->info->version, s->paused ? "  PAUSED" : "");
+        st_right(c, c->w - 8, 5, b, INK);
+    }
+    if (s->tab != was) {
+        if (was == TAB_PLAY) stop_clip(s);
+        picker_leave(s);
+        if (was == TAB_STRESS || was == TAB_COMPARE) compare_leave(s);
+        if (!s->game && s->tab != TAB_GAMES && s->host->n && !studio_open(s, 0)) studio_say(s, s->problem);
+    }
+    if (s->tab == TAB_GAMES || !s->game) { picker_tab(s, in, c); if (s->tab != TAB_GAMES) picker_leave(s); }
+    else if (s->tab == TAB_PLAY) preview(s, in, c);
+    else if (s->tab == TAB_TEXTURES) textures_tab(s, in, c);
+    else if (s->tab == TAB_STRESS) stress_tab(s, in, c);
+    else if (s->tab == TAB_COMPARE) compare_tab(s, in, c);
+    else worlds_tab(s, in, c);
+    if (s->toast_ms > 0) {
+        int w = ow_text_w(s->toast, 1) + 16;
+        s->toast_ms -= 17;
+        ow_fill(c, (c->w - w) / 2, c->h - 24, w, 18, LINE);
+        st_text(c, (c->w - w) / 2 + 8, c->h - 20, s->toast, INK);
     }
     ow_ui_end(&s->ui);
 }

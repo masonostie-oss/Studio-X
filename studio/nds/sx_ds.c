@@ -6,6 +6,7 @@
 #define _GNU_SOURCE
 #endif
 #include "sx_int.h"
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,7 +20,7 @@
 #endif
 
 #define BUS_HZ 33513982u
-#define FRAME_CYCLES 560190u                  /* bus cycles in a frame: 59.8261 frames a second */
+#define FRAME_CYCLES SX_FRAME_CYCLES
 #define STACK_BYTES (1024 * 1024)
 
 SxStats sx_stats;
@@ -36,10 +37,15 @@ static struct {
     uint32_t held, down, up;
     /* screens */
     uint32_t mode, mode_sub;
-    uint16_t *bg, *bg_sub;                    /* 256 x 256 each */
-    int bg_on, bg_sub_on, bg_pri;
+    uint8_t *vram[2];                         /* background memory, of the main and the sub engine */
+    struct { int kind, pri; uint32_t at; } bg[2][4];    /* layers 2 and 3: 0 none, 1 = 16-bit, 2 = 256 colours; where */
     int gx_on_bottom;
     uint16_t *line3d;
+    int console, con_x, con_y;
+    char con[24][33];
+    uint8_t *io, regs[SX_IO_BYTES];                  /* the registers, and this game's values while another game runs */
+    uint64_t ran_from;
+    int shut;                                 /* no file may be written */
 } S;
 static uint16_t top[SX_W * SX_H], bottom[SX_W * SX_H];
 
@@ -87,6 +93,30 @@ static void fiber_run(void) { swapcontext(&host_ctx, &game_ctx); }
 static void fiber_yield(void) { swapcontext(&game_ctx, &host_ctx); }
 static void fiber_stop(void) { free(game_stack); game_stack = NULL; }
 #endif
+
+static uint64_t now_ns(void)
+{
+#ifdef _WIN32
+    static LARGE_INTEGER f;
+    LARGE_INTEGER t;
+    if (!f.QuadPart) QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&t);
+    return (uint64_t)((double)t.QuadPart * 1e9 / (double)f.QuadPart);
+#else
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
+#endif
+}
+
+/* ---------------------------------------------------------------- the game's files: a gate that can be shut */
+FILE *sx_fopen(const char *path, const char *mode)
+{
+    if (S.shut && (strchr(mode, 'w') || strchr(mode, 'a') || strchr(mode, '+'))) return NULL;
+    return fopen(path, mode);
+}
+int sx_remove(const char *path) { return S.shut ? -1 : remove(path); }
+int sx_rename(const char *from, const char *to) { return S.shut ? -1 : rename(from, to); }
 
 /* ---------------------------------------------------------------- the heap: counted, and it runs out where the DSi's does */
 typedef struct { uint32_t n, magic; uint32_t pad[2]; } Head;   /* 16 bytes, so blocks stay aligned */
@@ -213,9 +243,15 @@ void touchRead(touchPosition *t)
     t->rawy = (uint16_t)(t->py * 21);
 }
 
-/* ---------------------------------------------------------------- screens: 3D on the main engine, and one 16-bit bitmap a side */
+/* ---------------------------------------------------------------- screens: 3D on the main engine's layer 0, and bitmaps on
+ * layers 2 and 3 of both, turned and scaled as the registers say */
+uint16_t sx_bg_palette[2][256];
 void videoSetMode(uint32_t mode) { S.mode = mode; }
 void videoSetModeSub(uint32_t mode) { S.mode_sub = mode; }
+void videoBgEnable(int n) { S.mode |= 1u << (8 + n); }
+void videoBgDisable(int n) { S.mode &= ~(1u << (8 + n)); }
+void videoBgEnableSub(int n) { S.mode_sub |= 1u << (8 + n); }
+void videoBgDisableSub(int n) { S.mode_sub &= ~(1u << (8 + n)); }
 void sx_vram(int bank, int mode)
 {
     int tex = (mode & 7) == 3;
@@ -228,43 +264,115 @@ void sx_vram(int bank, int mode)
         sx_stats.pal_max = (sx_pal_banks & 1 ? 64 * 1024 : 0) + (sx_pal_banks & 2 ? 16 * 1024 : 0) + (sx_pal_banks & 4 ? 16 * 1024 : 0);
     }
 }
-static int bitmap_ok(int layer, BgType type, BgSize size, int map)
+static const uint32_t BG_BYTES[2] = { 512 * 1024, 128 * 1024 };
+static int bg_init(int e, int layer, BgType type, BgSize size, int map)
 {
-    if (type == BgType_Bmp16 && size == BgSize_B16_256x256 && (layer == 2 || layer == 3) && !map) return 1;
-    sx_unsupported("a background that isn't a 256 x 256 16-bit bitmap");
-    return 0;
+    int kind = type == BgType_Bmp16 && size == BgSize_B16_256x256 ? 1 : type == BgType_Bmp8 && size == BgSize_B8_256x256 ? 2 : 0;
+    uint32_t at = (uint32_t)map * 16 * 1024, io = 0x04000000u + (e ? 0x1000u : 0) + (layer == 3 ? 0x30u : 0x20u);
+    if (!kind || layer < 2 || layer > 3 || map < 0 || at >= BG_BYTES[e]) {
+        sx_unsupported("a background that isn't a 256 x 256 bitmap");
+        return -1;
+    }
+    S.bg[e][layer].kind = kind;
+    S.bg[e][layer].at = at;
+    S.bg[e][layer].pri = layer;
+    memset((void *)(uintptr_t)io, 0, 16);
+    *(vs16 *)(uintptr_t)io = *(vs16 *)(uintptr_t)(io + 6) = 256;       /* as it is: not turned or scaled */
+    if (e) videoBgEnableSub(layer); else videoBgEnable(layer);
+    return layer + e * 4;
 }
-int bgInit(int layer, BgType type, BgSize size, int map, int tile)
-{
-    (void)tile;
-    if (!bitmap_ok(layer, type, size, map)) return -1;
-    S.bg_on = 1;
-    S.bg_pri = layer;
-    return layer;
-}
-int bgInitSub(int layer, BgType type, BgSize size, int map, int tile)
-{
-    (void)tile;
-    if (!bitmap_ok(layer, type, size, map)) return -1;
-    S.bg_sub_on = 1;
-    return layer + 4;
-}
-uint16_t *bgGetGfxPtr(int id) { return id >= 4 ? S.bg_sub : S.bg; }
-void bgSetPriority(int id, unsigned p) { if (id < 4) S.bg_pri = (int)p; }
-void bgShow(int id) { if (id >= 4) S.bg_sub_on = 1; else S.bg_on = 1; }
-void bgHide(int id) { if (id >= 4) S.bg_sub_on = 0; else S.bg_on = 0; }
+int bgInit(int layer, BgType type, BgSize size, int map, int tile) { (void)tile; return bg_init(0, layer, type, size, map); }
+int bgInitSub(int layer, BgType type, BgSize size, int map, int tile) { (void)tile; return bg_init(1, layer, type, size, map); }
+uint16_t *bgGetGfxPtr(int id) { return (uint16_t *)(void *)(S.vram[id >> 2 & 1] + S.bg[id >> 2 & 1][id & 3].at); }
+void bgSetPriority(int id, unsigned p) { S.bg[id >> 2 & 1][id & 3].pri = (int)p; }
+void bgShow(int id) { if (id >= 4) videoBgEnableSub(id & 3); else videoBgEnable(id); }
+void bgHide(int id) { if (id >= 4) videoBgDisableSub(id & 3); else videoBgDisable(id); }
 
+/* letters are 8 x 8 cells; the 6 x 10 font's first and last rows are nearly always empty, so 8 of its rows fit */
+static void say(uint16_t *px, int x, int y, const char *t, int step, int r0, int r1)
+{
+    int r, b;
+    for (; *t && x < SX_W - 6; t++, x += step)
+        for (r = r0; r < r1; r++) for (b = 0; b < 6; b++)
+            if (*t >= 32 && *t < 127 && (OW_FONT6X10[*t - 32][r] & (0x20 >> b))) px[(y + r - r0) * SX_W + x + b] = 0xFFFF;
+}
+static PrintConsole the_console;
+void consoleClear(void) { memset(S.con, 0, sizeof(S.con)); S.con_x = S.con_y = 0; }
+PrintConsole *consoleDemoInit(void) { S.console = 1; consoleClear(); return &the_console; }
+static void con_line(void)
+{
+    S.con_x = 0;
+    if (++S.con_y < 24) return;
+    memmove(S.con[0], S.con[1], sizeof(S.con[0]) * 23);
+    memset(S.con[23], 0, sizeof(S.con[23]));
+    S.con_y = 23;
+}
+int sx_printf(const char *fmt, ...)
+{
+    char buf[1024], *p;
+    va_list va;
+    int n, i;
+    va_start(va, fmt);
+    n = vsnprintf(buf, sizeof(buf), fmt, va);
+    va_end(va);
+    if (!S.console) return n;
+    for (p = buf; *p; p++) {
+        if (*p == 27 && p[1] == '[') {                    /* ESC [ row ; column H places the next letter, ESC [ 2J clears */
+            int a = 0, b = 0;
+            for (p += 2; *p && !((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z')); p++) {
+                if (*p == ';') { a = b; b = 0; }
+                else if (*p >= '0' && *p <= '9') b = b * 10 + *p - '0';
+            }
+            if (*p == 'H') { S.con_y = a > 23 ? 23 : a; S.con_x = b > 31 ? 31 : b; }
+            else if (*p == 'J') consoleClear();
+            if (!*p) break;
+            continue;
+        }
+        if (*p == '\n') { con_line(); continue; }
+        if (S.con_x >= 32) con_line();
+        for (i = 0; i < S.con_x; i++) if (!S.con[S.con_y][i]) S.con[S.con_y][i] = ' ';
+        S.con[S.con_y][S.con_x++] = *p;
+    }
+    return n;
+}
+
+/* a layer over what is there */
+static void draw_layer(uint16_t *out, int e, int layer)
+{
+    const uint8_t *v = S.vram[e] + S.bg[e][layer].at;
+    const uint16_t *pal = sx_bg_palette[e];
+    uint32_t io = 0x04000000u + (e ? 0x1000u : 0) + (layer == 3 ? 0x30u : 0x20u), room = BG_BYTES[e] - S.bg[e][layer].at;
+    int pa = *(vs16 *)(uintptr_t)io, pb = *(vs16 *)(uintptr_t)(io + 2), pc = *(vs16 *)(uintptr_t)(io + 4), pd = *(vs16 *)(uintptr_t)(io + 6);
+    int32_t x0 = (int32_t)((uint32_t)*(vs32 *)(uintptr_t)(io + 8) << 4) >> 4, y0 = (int32_t)((uint32_t)*(vs32 *)(uintptr_t)(io + 12) << 4) >> 4;
+    int x, y;
+    for (y = 0; y < SX_H; y++) for (x = 0; x < SX_W; x++, out++) {
+        int32_t px = (x0 + pb * y + pa * x) >> 8, py = (y0 + pd * y + pc * x) >> 8;
+        uint32_t at;
+        if ((uint32_t)px > 255 || (uint32_t)py > 255) continue;        /* nothing past the edge */
+        at = (uint32_t)py << 8 | (uint32_t)px;
+        if (S.bg[e][layer].kind == 1) {
+            uint16_t c;
+            if (at * 2 + 1 >= room) continue;
+            c = ((const uint16_t *)(const void *)v)[at];
+            if (c & 0x8000) *out = c;
+        } else if (at < room && v[at]) *out = pal[v[at]] | 0x8000;     /* number 0 is see-through */
+    }
+}
 static void compose(void)
 {
-    uint16_t *m = S.gx_on_bottom ? bottom : top, *s = S.gx_on_bottom ? top : bottom;
-    int i, d3 = (S.mode & 0x108) == 0x108, over = S.bg_pri < (REG_BG0CNT & 3);   /* a tie goes to layer 0, the 3D */
-    if (d3) sx_gx_draw(S.line3d);
-    for (i = 0; i < SX_W * SX_H; i++) {
-        uint16_t a = d3 ? S.line3d[i] : 0, b = S.bg_on ? S.bg[i] : 0;
-        uint16_t v = over ? (b & 0x8000 ? b : a) : (a & 0x8000 ? a : b);
-        m[i] = (uint16_t)(v & 0x8000 ? v : 0x8000);
-        s[i] = (uint16_t)(S.bg_sub_on && (S.bg_sub[i] & 0x8000) ? S.bg_sub[i] : 0x8000);
+    uint16_t *px[2] = { S.gx_on_bottom ? bottom : top, S.gx_on_bottom ? top : bottom };
+    int e, i, pri, layer, d3 = (S.mode & 0x108) == 0x108;
+    if (S.mode & 8) sx_gx_draw(S.line3d);
+    for (e = 0; e < 2; e++) {
+        uint32_t mode = e ? S.mode_sub : S.mode;
+        for (i = 0; i < SX_W * SX_H; i++) px[e][i] = sx_bg_palette[e][0] | 0x8000;
+        for (pri = 3; pri >= 0; pri--) for (layer = 3; layer >= 0; layer--) {       /* back to front; in a tie the lower layer is in front */
+            if (!layer && !e && d3 && (REG_BG0CNT & 3) == pri) {
+                for (i = 0; i < SX_W * SX_H; i++) if (S.line3d[i] & 0x8000) px[0][i] = S.line3d[i];
+            } else if (layer >= 2 && S.bg[e][layer].kind && S.bg[e][layer].pri == pri && (mode >> (8 + layer) & 1)) draw_layer(px[e], e, layer);
+        }
     }
+    if (S.console) for (i = 0; i < 24; i++) say(px[1], 1, i * 8, S.con[i], 8, 1, 9);
 }
 
 /* ---------------------------------------------------------------- sound: 16 channels, mixed a frame at a time */
@@ -328,10 +436,11 @@ static void sound_frame(void)
         out_buf[out_w++ % OUT_N] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
     }
 }
-static void audio(int16_t *o, int n)
+static int audio(int16_t *o, int n)
 {
-    while (out_w - out_r > OUT_N / 2 && out_w - out_r > (uint32_t)n) out_r++;   /* running behind: skip ahead */
-    for (; n > 0; n--) *o++ = out_r != out_w ? out_buf[out_r++ % OUT_N] : 0;
+    int k = 0;
+    for (; k < n && out_r != out_w; k++) o[k] = out_buf[out_r++ % OUT_N];
+    return k;
 }
 
 /* ---------------------------------------------------------------- timers: they move once a frame */
@@ -364,14 +473,17 @@ static void timers_frame(void)
 /* ---------------------------------------------------------------- the frame */
 void swiWaitForVBlank(void)
 {
+    uint64_t t = now_ns() - S.ran_from;
     uint64_t next = (uint64_t)(sx_stats.frames + 1) * FRAME_CYCLES;
     if (S.clock < next) S.clock = next;
+    sx_stats.code_ns = t > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)t;
     sx_stats.frames++;
     compose();
     sound_frame();
     timers_frame();
     if (S.vblank) S.vblank();
     fiber_yield();
+    S.ran_from = now_ns();
 }
 
 /* ---------------------------------------------------------------- ow-core's DSi layer (plat/ow_nds.h) */
@@ -394,13 +506,6 @@ int ow_nds_storage(char *root, int n)
 uint32_t ow_nds_usec(void);                   /* new in ow-core 0.3.0 */
 uint32_t ow_nds_usec(void) { return (uint32_t)((uint64_t)cpuGetTiming() * 1000u / 33514u); }
 
-static void say(uint16_t *px, int x, int y, const char *t)
-{
-    int r, b;
-    for (; *t && x < SX_W - 6; t++, x += 6)
-        for (r = 0; r < 10; r++) for (b = 0; b < 6; b++)
-            if (*t >= 32 && *t < 127 && (OW_FONT6X10[*t - 32][r] & (0x20 >> b))) px[(y + r) * SX_W + x + b] = 0xFFFF;
-}
 void ow_nds_fatal(const char *title, const char *msg)
 {
     static char keep[96];
@@ -410,8 +515,8 @@ void ow_nds_fatal(const char *title, const char *msg)
     soundDisable();
     for (;;) {
         for (i = 0; i < SX_W * SX_H; i++) top[i] = bottom[i] = 0x8000;
-        say(bottom, 6, 8, title);
-        say(bottom, 6, 28, keep);
+        say(bottom, 6, 8, title, 6, 0, 10);
+        say(bottom, 6, 28, keep, 6, 0, 10);
         fiber_yield();
     }
 }
@@ -432,19 +537,21 @@ int ow_nds_lid_shut(uint32_t held)
 #endif
 static int sx_start(const char *sd, uint32_t seed, void *io)
 {
+    int i;
     if (S.running || (uintptr_t)io != 0x04000000u || strlen(sd) >= sizeof(S.sd)) return 0;
-    memset(io, 0, 4096);
+    memset(io, 0, SX_IO_BYTES);
+    S.io = (uint8_t *)io;
     strcpy(S.sd, sd);
     S.seed = seed;
-    S.bg = (uint16_t *)calloc(256 * 256, 2);
-    S.bg_sub = (uint16_t *)calloc(256 * 256, 2);
+    for (i = 0; i < 2; i++) if (!(S.vram[i] = (uint8_t *)calloc(BG_BYTES[i], 1))) return 0;
     S.line3d = (uint16_t *)calloc(SX_W * SX_H, 2);
-    if (!S.bg || !S.bg_sub || !S.line3d) return 0;
+    if (!S.line3d) return 0;
     sx_stats.prog = SX_PROG_BYTES;
     sx_stats.prog_measured = SX_PROG_MEASURED;
     tables();
     sx_gx_reset();
     S.running = fiber_start();
+    memcpy(S.regs, S.io, sizeof(S.regs));
     return S.running;
 }
 static void sx_step(const SxInput *in)
@@ -455,23 +562,56 @@ static void sx_step(const SxInput *in)
     if (S.in.touch_x > SX_W - 1) S.in.touch_x = SX_W - 1;
     if (S.in.touch_y < 0) S.in.touch_y = 0;
     if (S.in.touch_y > SX_H - 1) S.in.touch_y = SX_H - 1;
+    memcpy(S.io, S.regs, sizeof(S.regs));
+    S.ran_from = now_ns();
     fiber_run();
+    memcpy(S.regs, S.io, sizeof(S.regs));
 }
-static void sx_stop(void) { if (S.running) fiber_stop(); S.running = 0; }
+static void sx_stop(void)
+{
+    if (S.running) fiber_stop();
+    S.running = 0;
+    free(S.vram[0]); free(S.vram[1]); free(S.line3d);
+    S.vram[0] = S.vram[1] = NULL;
+    S.line3d = NULL;
+}
 
 /* the game's own part, in studio/games */
-extern const char sx_game_name[], sx_game_version[];
-int sx_game_meter(int i, SxMeter *m);
-int sx_game_tex_count(void);
-int sx_game_tex_get(int i, SxTex *t);
+extern const SxGameInfo sx_info;
+
+static int world_list(const char *sd, int i, SxWorld *w)
+{
+    int r;
+    memset(w, 0, sizeof(*w));
+    S.shut++;
+    r = sx_info.world_list(sd, i, w);
+    S.shut--;
+    return r;
+}
+static int world_open(const char *path, SxWorld *w)
+{
+    int r;
+    S.shut++;
+    r = sx_info.world_open(path, w);
+    S.shut--;
+    return r;
+}
+static int world_tile(int32_t tx, int32_t tz, uint16_t px[256])
+{
+    int r;
+    S.shut++;
+    r = sx_info.world_tile(tx, tz, px);
+    S.shut--;
+    return r;
+}
+static void world_close(void) { S.shut++; sx_info.world_close(); S.shut--; }
 
 SX_EXPORT const SxGame *sx_game(void);
 SX_EXPORT const SxGame *sx_game(void)
 {
     static SxGame g;
     g.abi = SX_ABI;
-    g.name = sx_game_name;
-    g.version = sx_game_version;
+    g.info = &sx_info;
     g.start = sx_start;
     g.step = sx_step;
     g.stop = sx_stop;
@@ -479,8 +619,11 @@ SX_EXPORT const SxGame *sx_game(void)
     g.bottom = bottom;
     g.stats = &sx_stats;
     g.audio = audio;
-    g.meter = sx_game_meter;
-    g.tex_count = sx_game_tex_count;
-    g.tex_get = sx_game_tex_get;
+    if (sx_info.world_list && sx_info.world_open && sx_info.world_tile && sx_info.world_close) {
+        g.world_list = world_list;
+        g.world_open = world_open;
+        g.world_tile = world_tile;
+        g.world_close = world_close;
+    }
     return &g;
 }

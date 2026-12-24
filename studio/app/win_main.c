@@ -1,5 +1,5 @@
 /* Studio-X.exe: the window, the keyboard and mouse, sound out, and opening the games in the "games" folder. The screens
- * are in studio.c. SPDX-License-Identifier: MIT */
+ * are in the other files here. SPDX-License-Identifier: MIT */
 #include "plat/ow_win.h"
 #include "plat/ow_win_audio.h"
 #include "studio.h"
@@ -14,66 +14,134 @@
 static uint8_t around_registers[6 * 1024 * 1024];
 #define REGISTERS ((uint8_t *)0x04000000)
 
-#define GAMES_MAX 16
-static char game_file[GAMES_MAX][MAX_PATH];
-static HMODULE lib;
+static StudioHost host;
 static OwWin win;
 static Studio st;
 static uint16_t px[STUDIO_W * STUDIO_H];
 static uint8_t rgba[512 * 1024 * 4];
 static OwCanvas cv = { px, STUDIO_W, STUDIO_H };
+static LARGE_INTEGER freq;
 
-static int find_games(void)
+/* ---------------------------------------------------------------- opening games
+ * Slot 0 is the preview, on the sd folder. 1 and 2 are copies with their own empty cards, for the stress test and the
+ * before and after: a library file can only be loaded once, so they load a copy of it, from their own folder */
+static const char *const CARD[3] = { "sd/", "sxtmp1/", "sxtmp2/" };        /* at most 7 letters */
+static const char *const MARK[3] = { "", "sxtmp1\\made-by-studio-x", "sxtmp2\\made-by-studio-x" };
+static HMODULE lib[3];
+static const SxGame *run[3];
+
+static void close_slot(int slot)
 {
-    WIN32_FIND_DATAA f;
-    HANDLE h = FindFirstFileA("games\\*.dll", &f);
-    int n = 0;
-    if (h == INVALID_HANDLE_VALUE) return 0;
-    do { if (n < GAMES_MAX) snprintf(game_file[n++], MAX_PATH, "games\\%.200s", f.cFileName); } while (FindNextFileA(h, &f));
-    FindClose(h);
-    return n;
+    if (run[slot]) {
+        if (!slot) {                              /* shuts the lid for a moment, which is when a game saves */
+            SxInput in = { SX_LID, 0, 0 };
+            int i;
+            for (i = 0; i < 3 && !run[0]->stats->fatal; i++) run[0]->step(&in);
+        }
+        run[slot]->stop();
+    }
+    run[slot] = NULL;
+    if (lib[slot]) FreeLibrary(lib[slot]);
+    lib[slot] = NULL;
 }
 
-/* shuts the lid for a moment, which is when a game saves, then lets it go */
-static void close_game(void)
+/* everything in a folder; never through a link to somewhere else */
+static void empty_folder(const char *dir, int deep)
 {
-    if (st.game) {
-        SxInput in = { SX_LID, 0, 0 };
-        int i;
-        for (i = 0; i < 3 && !st.game->stats->fatal; i++) st.game->step(&in);
-        st.game->stop();
+    char path[MAX_PATH];
+    WIN32_FIND_DATAA f;
+    HANDLE h;
+    snprintf(path, sizeof(path), "%.250s\\*", dir);
+    h = FindFirstFileA(path, &f);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (!strcmp(f.cFileName, ".") || !strcmp(f.cFileName, "..")) continue;
+        if (snprintf(path, sizeof(path), "%s\\%s", dir, f.cFileName) >= (int)sizeof(path)) continue;
+        if (f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+        if (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { if (deep < 8) empty_folder(path, deep + 1); RemoveDirectoryA(path); }
+        else DeleteFileA(path);
+    } while (FindNextFileA(h, &f));
+    FindClose(h);
+}
+/* a slot's scratch folder, made or emptied. One that Studio-X didn't make is left alone: 0 */
+static int fresh_card(int slot)
+{
+    char dir[16];
+    FILE *f;
+    snprintf(dir, sizeof(dir), "sxtmp%d", slot);
+    if (GetFileAttributesA(dir) != INVALID_FILE_ATTRIBUTES && GetFileAttributesA(MARK[slot]) == INVALID_FILE_ATTRIBUTES) return 0;
+    _mkdir(dir);
+    empty_folder(dir, 0);
+    f = fopen(MARK[slot], "wb");
+    return f && !fclose(f);
+}
+static void drop_cards(void)
+{
+    int i;
+    char dir[16];
+    for (i = 1; i < 3; i++) if (GetFileAttributesA(MARK[i]) != INVALID_FILE_ATTRIBUTES) {
+        snprintf(dir, sizeof(dir), "sxtmp%d", i);
+        empty_folder(dir, 0);
+        RemoveDirectoryA(dir);
     }
-    studio_open(&st, NULL);
-    if (lib) FreeLibrary(lib);
-    lib = NULL;
 }
 
 /* loading the library again is a clean start: nothing is left of the last run */
-static void open_game(int i)
+static const SxGame *open_slot(int i, int slot, const char **why)
 {
-    static char why[MAX_PATH + 64];
+    static char text[96], copy[32];
+    const char *file = host.g[i].file;
     SxGameFn fn = NULL;
     const SxGame *g = NULL;
-    close_game();
-    st.which = i;
-    if (i >= st.ngames) { st.problem = "No games found."; return; }
-    lib = LoadLibraryA(game_file[i]);
-    if (lib) *(FARPROC *)&fn = GetProcAddress(lib, "sx_game");
+    close_slot(slot);
+    *why = text;
+    if (slot) {
+        snprintf(copy, sizeof(copy), "sxtmp%d\\game.dll", slot);
+        if (!fresh_card(slot) || !CopyFileA(file, copy, FALSE)) { snprintf(text, sizeof(text), "Could not write to the folder Studio-X is in."); return NULL; }
+        file = copy;
+    }
+    lib[slot] = LoadLibraryA(file);
+    if (lib[slot]) *(FARPROC *)&fn = GetProcAddress(lib[slot], "sx_game");
     if (fn) g = fn();
-    if (!g) snprintf(why, sizeof(why), "%.200s could not be opened.", game_file[i]);
-    else if (g->abi != SX_ABI) snprintf(why, sizeof(why), "%.200s was made for another version of Studio-X.", game_file[i]);
-    else if (!g->start("sd/", 0, REGISTERS)) snprintf(why, sizeof(why), "%.200s could not start.", game_file[i]);
-    else { studio_open(&st, g); return; }
-    st.problem = why;
+    if (!g || g->abi != SX_ABI || !g->start(CARD[slot], slot ? 1 : 0, REGISTERS)) {
+        snprintf(text, sizeof(text), "%.24s %.12s could not be started.", host.g[i].name, host.g[i].version);
+        close_slot(slot);
+        return NULL;
+    }
+    return run[slot] = g;
 }
 
-static void sound(void *user, int16_t *out, int n)
+static void find_games(void)
 {
-    (void)user;
-    if (st.game && !st.paused && !st.tab) st.game->audio(out, n);
-    else memset(out, 0, (size_t)n * 2);
-    if (!st.sound) memset(out, 0, (size_t)n * 2);
+    WIN32_FIND_DATAA f;
+    HANDLE h = FindFirstFileA("games\\*.dll", &f);
+    char path[260];
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        HMODULE l;
+        SxGameFn fn = NULL;
+        snprintf(path, sizeof(path), "games\\%.200s", f.cFileName);
+        if (!(l = LoadLibraryA(path))) continue;
+        *(FARPROC *)&fn = GetProcAddress(l, "sx_game");
+        if (fn && fn()->abi == SX_ABI) studio_add(&host, path, fn()->info);
+        FreeLibrary(l);
+    } while (FindNextFileA(h, &f));
+    FindClose(h);
 }
+static uint32_t micro(void)
+{
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    return (uint32_t)((uint64_t)t.QuadPart * 1000000u / (uint64_t)freq.QuadPart);
+}
+static void stamp(char *out, int n)
+{
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    snprintf(out, (size_t)n, "%04d-%02d-%02d %02d.%02d.%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+}
+
+static void sound(void *user, int16_t *out, int n) { (void)user; studio_sound(&st, out, n); }
 
 static void read_input(StudioInput *in, int scale_ok, float scale, int left, int topy)
 {
@@ -87,9 +155,11 @@ static void read_input(StudioInput *in, int scale_ok, float scale, int left, int
     for (i = 0; i < sizeof(MAP) / sizeof(MAP[0]); i++) if (win.held[MAP[i].vk]) in->keys |= MAP[i].k;
     in->dx = win.pressed[VK_RIGHT] - win.pressed[VK_LEFT];
     in->dy = win.pressed[VK_DOWN] - win.pressed[VK_UP];
-    in->tab = win.pressed[VK_F1];
     in->restart = win.pressed[VK_F5];
     in->pause = win.pressed[VK_F6];
+    in->clip = win.pressed[VK_F9];
+    in->picture = win.pressed[VK_F12];
+    in->dropped = win.dropped;
     in->wheel = win.wheel;
     in->ptr_down = win.mouse_down || win.mouse_click;
     in->ptr_moved = win.mouse_moved;
@@ -166,40 +236,64 @@ static int save_window(const char *path)
     return fclose(f) == 0;
 }
 
-/* Studio-X.exe --check: opens the first game, runs it, opens it again, saves check.bmp and ends; 0 = all well. GitHub
- * runs this on a real Windows after every build */
+/* the window shows the canvas, pixel for pixel */
+static int window_right(float scale, int left, int topy)
+{
+    int x, y, bad = 0;
+    for (y = 4; y < STUDIO_H; y += 9) for (x = 4; x < STUDIO_W; x += 9) {
+        uint8_t p[4];
+        uint16_t v = px[y * STUDIO_W + x];
+        glReadPixels(left + (int)(x * scale), win.h - 1 - topy - (int)(y * scale), 1, 1, GL_RGB, GL_UNSIGNED_BYTE, p);
+        bad += abs(p[0] - (v & 31) * 255 / 31) > 8 || abs(p[1] - (v >> 5 & 31) * 255 / 31) > 8 || abs(p[2] - (v >> 10 & 31) * 255 / 31) > 8;
+    }
+    return !bad;
+}
+
+/* Studio-X.exe --check: opens every game twice, tries each tab with it, runs a stress test and makes a picture and a
+ * clip, saves check.bmp and ends; 0 = all well. GitHub runs this on a real Windows after every build */
 static int self_check(void)
 {
     StudioInput in;
     float scale;
-    int i, left, topy, round;
+    int i, k, left, topy, round;
     memset(&in, 0, sizeof(in));
     in.ptr_x = in.ptr_y = -1;
-    for (round = 0; round < 2; round++) {
-        open_game(0);
-        if (!st.game) return 2;
-        for (i = 0; i < 300; i++) {
-            ow_win_pump(&win);
-            in.keys = i % 30 < 3 ? SX_A : 0;
-            studio_frame(&st, &in, &cv);
-            ow_win_audio_pump();
+#define RUN(n) for (i = 0; i < (n); i++) { ow_win_pump(&win); studio_frame(&st, &in, &cv); ow_win_audio_pump(); }
+    if (!host.n) return 2;
+    RUN(host.n + 2)                               /* the picker's pictures */
+    for (k = 0; k < host.n; k++) {
+        for (round = 0; round < 2; round++) {
+            if (!studio_open(&st, k)) return 2;
+            st.tab = TAB_PLAY;
+            RUN(60)
         }
-        if (st.game->stats->fatal || st.game->stats->frames != 300 || !st.game->stats->tex_used) return 3;
+        if (st.game->stats->fatal || st.game->stats->frames != 61) return 3;
+        in.picture = in.clip = 1; RUN(1) in.picture = in.clip = 0;
+        if (!st.clip) return 6;
+        RUN(30)
+        in.clip = 1; RUN(1) in.clip = 0;
+        if (GetFileAttributesA(st.saved) == INVALID_FILE_ATTRIBUTES) return 6;
+        for (round = TAB_TEXTURES; round < TAB_COUNT; round++) { st.tab = round; RUN(3) }
+        compare_leave(&st);
     }
+    {                                             /* one whole stress test, on a copy, with a game open beside it */
+        const char *why;
+        const SxGame *g = open_slot(0, 1, &why);
+        if (!g) return 7;
+        run_start(&st.run[0], g);
+        while (!st.run[0].done) run_frame(&st.run[0]);
+        if (st.run[0].failed || !st.run[0].r[0].frames) return 8;
+        close_slot(1);
+    }
+    st.tab = TAB_COMPARE;
+    RUN(90)
     place(&scale, &left, &topy);
     show(scale, left, topy);
     if (!save_window("check.bmp")) return 4;
-    if (scale >= 1) {                             /* and the window shows the canvas, pixel for pixel */
-        int x, y, bad = 0;
-        for (y = 4; y < STUDIO_H; y += 9) for (x = 4; x < STUDIO_W; x += 9) {
-            uint8_t p[4];
-            uint16_t v = px[y * STUDIO_W + x];
-            glReadPixels(left + (int)(x * scale), win.h - 1 - topy - (int)(y * scale), 1, 1, GL_RGB, GL_UNSIGNED_BYTE, p);
-            bad += abs(p[0] - (v & 31) * 255 / 31) > 8 || abs(p[1] - (v >> 5 & 31) * 255 / 31) > 8 || abs(p[2] - (v >> 10 & 31) * 255 / 31) > 8;
-        }
-        if (bad) return 5;
-    }
-    close_game();
+    if (scale >= 1 && !window_right(scale, left, topy)) return 5;
+    studio_quit(&st);
+    drop_cards();
+    if (GetFileAttributesA("sxtmp1") != INVALID_FILE_ATTRIBUTES || GetFileAttributesA("sxtmp2") != INVALID_FILE_ATTRIBUTES) return 9;
     return 0;
 }
 
@@ -207,31 +301,32 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int how)
 {
     char dir[520];
     RECT work = { 0, 0, 1280, 720 };
-    LARGE_INTEGER freq, now, was;
+    LARGE_INTEGER now, was;
     int z = 1;
     double due = 0;
     (void)prev;
 
     ow_win_exe_dir(dir, sizeof(dir));             /* and work from there */
     _mkdir("sd");
-    if (around_registers > REGISTERS || around_registers + sizeof(around_registers) < REGISTERS + 4096) {
+    _mkdir("captures");
+    QueryPerformanceFrequency(&freq);
+    if (around_registers > REGISTERS || around_registers + sizeof(around_registers) < REGISTERS + SX_IO_BYTES) {
         MessageBoxA(NULL, "Studio-X was not loaded where it was built to be, so it can't run games.", "Studio-X", MB_ICONERROR);
         return 1;
     }
     SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0);
     while (z < 4 && STUDIO_W * (z + 1) <= work.right - work.left && STUDIO_H * (z + 1) + 48 <= work.bottom - work.top) z++;
-    if (!ow_win_open(&win, inst, "Studio-X", STUDIO_W * z, STUDIO_H * z, 0)) {
+    if (!ow_win_open(&win, inst, "Studio-X", STUDIO_W * z, STUDIO_H * z, 1)) {
         MessageBoxA(NULL, "Could not open a window with OpenGL.", "Studio-X", MB_ICONERROR);
         return 1;
     }
     ow_win_show(&win, how);
-    studio_init(&st);
-    st.ngames = find_games();
+    host.open = open_slot; host.close = close_slot; host.us = micro; host.stamp = stamp;
+    find_games();
+    studio_init(&st, &host);
     ow_win_audio_open(SX_AUDIO_RATE, sound, NULL);
     if (strstr(cmd, "--check")) return self_check();
-    open_game(0);
 
-    QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&was);
     while (ow_win_pump(&win)) {
         StudioInput in;
@@ -245,16 +340,15 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int how)
         place(&scale, &left, &topy);
         read_input(&in, scale > 0, scale, left, topy);
         for (; due >= 1; due -= 1, n++) {
-            if (n) in.restart = in.pause = in.tab = in.dx = in.dy = in.wheel = 0;
+            if (n) { in.restart = in.pause = in.picture = in.clip = in.dx = in.dy = in.wheel = 0; in.dropped = NULL; }
             studio_frame(&st, &in, &cv);
         }
         ow_win_end_frame(&win);
         ow_win_audio_pump();
         show(scale, left, topy);
-        if (st.want_restart) { st.want_restart = 0; open_game(st.which); }
-        if (st.want_game) { n = st.want_game - 1; st.want_game = 0; open_game(n); }
     }
-    close_game();
+    studio_quit(&st);
+    drop_cards();
     ow_win_audio_close();
     return 0;
 }

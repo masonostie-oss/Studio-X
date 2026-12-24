@@ -234,7 +234,7 @@ int sx_gx_texture(int id, int side, uint16_t *px, int *w, int *h, int *bytes, in
 
 /* ---------------------------------------------------------------- matrices: 20.12, rows times matrix as the hardware has it */
 typedef struct { int32_t m[16]; } Mat;
-static Mat proj, pos, texm, clip, proj_st, pos_st[31], tex_st;
+static Mat proj, pos, texm, proj_st, pos_st[31], tex_st;
 static int mode_now = GL_MODELVIEW, pos_sp, proj_sp, clip_stale;
 
 static Mat *cur(void) { return mode_now == GL_PROJECTION ? &proj : mode_now == GL_TEXTURE ? &texm : &pos; }
@@ -249,10 +249,14 @@ static void mul(Mat *out, const Mat *a, const Mat *b)       /* out = a x b */
     *out = r;
 }
 static void apply(const Mat *a) { Mat *c = cur(); mul(c, a, c); clip_stale = 1; }
-void glMatrixMode(int m) { mode_now = m; }
-void glLoadIdentity(void) { ident(cur()); clip_stale = 1; }
+/* the 3D engine's own cost of each command in bus cycles (GBATEK); a multiply in GL_MODELVIEW also turns the other matrix */
+static uint32_t cycles;
+static void cost(int n, int multiplies) { cycles += (uint32_t)(n + (multiplies && mode_now == GL_MODELVIEW ? 30 : 0)); }
+void glMatrixMode(int m) { cost(1, 0); mode_now = m; }
+void glLoadIdentity(void) { cost(19, 0); ident(cur()); clip_stale = 1; }
 void glPushMatrix(void)
 {
+    cost(17, 0);
     if (mode_now == GL_PROJECTION) { proj_st = proj; proj_sp = 1; }
     else if (mode_now == GL_TEXTURE) tex_st = texm;
     else if (pos_sp < 31) pos_st[pos_sp++] = pos;
@@ -260,17 +264,19 @@ void glPushMatrix(void)
 }
 void glPopMatrix(int n)
 {
+    cost(36, 0);
     if (mode_now == GL_PROJECTION) { if (proj_sp) proj = proj_st; proj_sp = 0; }
     else if (mode_now == GL_TEXTURE) texm = tex_st;
     else { pos_sp -= n; if (pos_sp < 0) pos_sp = 0; if (pos_sp < 31) pos = pos_st[pos_sp]; }
     clip_stale = 1;
 }
-void glTranslatef32(int x, int y, int z) { Mat t; ident(&t); t.m[12] = x; t.m[13] = y; t.m[14] = z; apply(&t); }
-void glScalef32(int x, int y, int z) { Mat t; ident(&t); t.m[0] = x; t.m[5] = y; t.m[10] = z; apply(&t); }
+void glTranslatef32(int x, int y, int z) { Mat t; cost(22, 1); ident(&t); t.m[12] = x; t.m[13] = y; t.m[14] = z; apply(&t); }
+void glScalef32(int x, int y, int z) { Mat t; cost(22, 0); ident(&t); t.m[0] = x; t.m[5] = y; t.m[10] = z; apply(&t); }
 static void rot(int a, int i, int j)          /* row i: cos at i, sin at j; row j: -sin at i, cos at j */
 {
     Mat t;
     int s = sinLerp((int16_t)a), c = cosLerp((int16_t)a);
+    cost(28, 1);
     ident(&t);
     t.m[i * 4 + i] = c; t.m[i * 4 + j] = s;
     t.m[j * 4 + i] = -s; t.m[j * 4 + j] = c;
@@ -279,9 +285,20 @@ static void rot(int a, int i, int j)          /* row i: cos at i, sin at j; row 
 void glRotateXi(int a) { rot(a, 1, 2); }
 void glRotateYi(int a) { rot(a, 2, 0); }
 void glRotateZi(int a) { rot(a, 0, 1); }
+static int turn(float degrees) { return (int)(degrees * (DEGREES_IN_CIRCLE / 360.0f)); }
+void glRotateX(float d) { glRotateXi(turn(d)); }
+void glRotateY(float d) { glRotateYi(turn(d)); }
+void glRotateZ(float d) { glRotateZi(turn(d)); }
+void glTranslatef(float x, float y, float z) { glTranslatef32(floattof32(x), floattof32(y), floattof32(z)); }
+void glScalef(float x, float y, float z) { glScalef32(floattof32(x), floattof32(y), floattof32(z)); }
+void gluPerspective(float fovy, float aspect, float n, float f)
+{
+    gluPerspectivef32(turn(fovy), floattof32(aspect), floattof32(n), floattof32(f));
+}
 void glFrustumf32(int l, int r, int b, int t, int n, int f)
 {
     Mat m;
+    cost(35, 1);
     memset(&m, 0, sizeof(m));
     m.m[0] = divf32(2 * n, r - l);
     m.m[5] = divf32(2 * n, t - b);
@@ -327,7 +344,7 @@ void glFogShift(int s) { GFX_CONTROL = (uint16_t)((GFX_CONTROL & 0xF0FF) | s << 
 void glFogOffset(int o) { GFX_FOG_OFFSET = (uint32_t)o; }
 void glFogDensity(int i, int d) { if (i >= 0 && i < 32) GFX_FOG_TABLE[i] = (uint8_t)d; }
 void glFogColor(uint8_t r, uint8_t g, uint8_t b, uint8_t a) { GFX_FOG_COLOR = RGB15(r, g, b) | (uint32_t)a << 16; }
-void glPolyFmt(uint32_t f) { GFX_POLY_FORMAT = f; }
+void glPolyFmt(uint32_t f) { GFX_POLY_FORMAT = f; cost(1, 0); }
 
 /* ---------------------------------------------------------------- polygons: culled, clipped, kept in the hardware's lists */
 typedef struct { int32_t c[4]; int32_t s, t; uint8_t r, g, b; } Vtx;      /* clip space x y z w; texels in 12.4 */
@@ -338,7 +355,8 @@ typedef struct { int first, n, ymin, ymax, order; uint32_t fmt; int tex; } Poly;
 static Pt  pts[PT_MAX];
 static Poly polys[SX_POLY_MAX];
 static int npt, npoly, nvert, nsent, nlost;
-static int flushed_sort;
+static int flushed_sort, pending;
+static uint32_t pending_mode;
 static struct { Pt *pt; Poly *poly; int n; } last;
 static Pt last_pt[PT_MAX];
 static Poly last_poly[SX_POLY_MAX];
@@ -346,6 +364,7 @@ static Poly last_poly[SX_POLY_MAX];
 static int prim, nprim, strip_joined;         /* the current glBegin; strip_joined: the last polygon was kept, unclipped */
 static Vtx in[4];
 static uint32_t fmt_now;
+static int tex_now;
 static int32_t tc_s, tc_t;
 
 void sx_gx_reset(void)
@@ -414,7 +433,7 @@ static void polygon(const Vtx *src, int n, int strip)
     p->first = npt;
     p->n = k;
     p->fmt = fmt_now;
-    p->tex = (GFX_CONTROL & GL_TEXTURE_2D) ? active : 0;
+    p->tex = (GFX_CONTROL & GL_TEXTURE_2D) ? tex_now : 0;
     if (p->tex && tex[p->tex].at < 0) p->tex = 0;
     p->order = npoly;
     p->ymin = 999; p->ymax = -999;
@@ -436,25 +455,67 @@ static void polygon(const Vtx *src, int n, int strip)
     npoly++;
     strip_joined = strip && !clipped;
 }
-void glBegin(int type) { prim = type; nprim = 0; strip_joined = 0; fmt_now = GFX_POLY_FORMAT; }
+/* What the game sends is only written down here, and worked through at glFlush, so the time the game's own code takes
+ * (SxStats.code_ns) is not mixed up with the stand-in's. */
+typedef struct { int16_t x, y, z; uint16_t col; int32_t s, t; int clip, tex; uint32_t fmt; uint8_t prim, begin; } Raw;
+static Raw *raw;
+static Mat *clips;
+static int nraw, raw_max, nclip, clip_max, begin_now, prim_now;
+void glBegin(int type) { prim_now = type; begin_now = 1; cost(2, 0); }
 void glEnd(void) {}
 void glColor3b(uint8_t r, uint8_t g, uint8_t b) { GFX_COLOR = RGB15(r >> 3, g >> 3, b >> 3); }
 void glColor(rgb c) { GFX_COLOR = c; }
 void glTexCoord2t16(t16 u, t16 v) { tc_s = u; tc_t = v; }
 void glVertex3v16(v16 x, v16 y, v16 z)
 {
-    Vtx *v = &in[nprim < 4 ? nprim : 3];
-    uint32_t c = GFX_COLOR;
-    int i;
-    if (clip_stale) { mul(&clip, &pos, &proj); clip_stale = 0; }
-    for (i = 0; i < 4; i++)
-        v->c[i] = (int32_t)(((int64_t)x * clip.m[i] + (int64_t)y * clip.m[4 + i] + (int64_t)z * clip.m[8 + i]
-                             + ((int64_t)clip.m[12 + i] << 12)) >> 12);
-    v->s = tc_s; v->t = tc_t;
-    if (active && (tex[active].param & (3 << 30)) == TEXGEN_TEXCOORD) {
-        v->s = (int32_t)(((int64_t)tc_s * texm.m[0] + (int64_t)tc_t * texm.m[4] + texm.m[8] + texm.m[12]) >> 12);
-        v->t = (int32_t)(((int64_t)tc_s * texm.m[1] + (int64_t)tc_t * texm.m[5] + texm.m[9] + texm.m[13]) >> 12);
+    static uint32_t fmt_begin;
+    Raw *r;
+    if (nraw == raw_max) {
+        Raw *q = (Raw *)realloc(raw, (size_t)(raw_max + 16384) * sizeof(Raw));
+        if (!q) return;
+        raw = q;
+        raw_max += 16384;
     }
+    if (clip_stale || !nclip) {
+        if (nclip == clip_max) {
+            Mat *q = (Mat *)realloc(clips, (size_t)(clip_max + 1024) * sizeof(Mat));
+            if (!q) return;
+            clips = q;
+            clip_max += 1024;
+        }
+        mul(&clips[nclip++], &pos, &proj);
+        clip_stale = 0;
+    }
+    if (begin_now) fmt_begin = GFX_POLY_FORMAT;     /* a new polygon format counts from the next glBegin */
+    r = &raw[nraw++];
+    r->x = x; r->y = y; r->z = z;
+    r->col = (uint16_t)GFX_COLOR;
+    r->s = tc_s; r->t = tc_t;
+    if (active && (tex[active].param & (3 << 30)) == TEXGEN_TEXCOORD) {
+        r->s = (int32_t)(((int64_t)tc_s * texm.m[0] + (int64_t)tc_t * texm.m[4] + texm.m[8] + texm.m[12]) >> 12);
+        r->t = (int32_t)(((int64_t)tc_s * texm.m[1] + (int64_t)tc_t * texm.m[5] + texm.m[9] + texm.m[13]) >> 12);
+    }
+    r->clip = nclip - 1;
+    r->tex = active;
+    r->fmt = fmt_begin;
+    r->prim = (uint8_t)prim_now;
+    r->begin = (uint8_t)begin_now;
+    begin_now = 0;
+    cycles += 9 + 1 + (active ? 1 : 0);             /* the vertex, its colour, its texture corner */
+}
+static void vertex(const Raw *q)
+{
+    const Mat *m = &clips[q->clip];
+    uint32_t c = q->col;
+    Vtx *v;
+    int i;
+    if (q->begin) { prim = q->prim; nprim = 0; strip_joined = 0; fmt_now = q->fmt; }
+    tex_now = q->tex;
+    v = &in[nprim < 4 ? nprim : 3];
+    for (i = 0; i < 4; i++)
+        v->c[i] = (int32_t)(((int64_t)q->x * m->m[i] + (int64_t)q->y * m->m[4 + i] + (int64_t)q->z * m->m[8 + i]
+                             + ((int64_t)m->m[12 + i] << 12)) >> 12);
+    v->s = q->s; v->t = q->t;
     v->r = c & 31; v->g = c >> 5 & 31; v->b = c >> 10 & 31;
     nprim++;
     if (prim == GL_TRIANGLES && nprim == 3) { polygon(in, 3, 0); nprim = 0; }
@@ -481,6 +542,20 @@ void glVertex3v16(v16 x, v16 y, v16 z)
 /* hands the lists over to the drawer and starts new ones, as the hardware swaps its two sets of lists */
 void glFlush(uint32_t mode)
 {
+    pending = 1;
+    pending_mode = mode;
+}
+/* at the vblank: the frame's polygons, worked out and handed to the drawer */
+static void work_through(void)
+{
+    uint32_t mode = pending_mode;
+    int i;
+    for (i = 0; i < nraw; i++) vertex(&raw[i]);
+    sx_stats.gx_cycles = cycles + 392;
+    cycles = 0;
+    nraw = nclip = 0;
+    clip_stale = 1;
+    pending = 0;
     memcpy(last_pt, pts, (size_t)npt * sizeof(Pt));
     memcpy(last_poly, polys, (size_t)npoly * sizeof(Poly));
     last.n = npoly;
@@ -495,6 +570,7 @@ void glFlush(uint32_t mode)
 }
 
 /* ---------------------------------------------------------------- the drawer */
+static uint32_t drawn;
 typedef struct { uint8_t r, g, b, a, id, fog, trans; } Px;       /* colours 0..63 */
 static Px  fb[SX_H][SX_W];
 static int32_t zb[SX_H][SX_W];
@@ -511,6 +587,7 @@ static void pixel(const Poly *p, const Tex *t, int x, int y, double iw, const do
     Px *d = &fb[y][x];
     int pa = p->fmt >> 16 & 31, id = p->fmt >> 24 & 63, al = pa ? pa : 31, k;
     int c[3];
+    drawn++;
     if (p->fmt & POLY_DEPTH_TEST_EQUAL ? z > zb[y][x] + 0x200 || z < zb[y][x] - 0x200 : z >= zb[y][x]) return;
     for (k = 0; k < 3; k++) {
         c[k] = (int)(a[2 + k] / iw + 0.5);
@@ -658,6 +735,8 @@ void sx_gx_draw(uint16_t *out)
     int32_t cz = (GFX_CLEAR_DEPTH & 0x7FFF) * 0x200 + 0x1FF;
     Px c;
     int i, n = 0, solid;
+    if (pending) work_through();
+    drawn = 0;
     control = GFX_CONTROL;
     c.r = (uint8_t)up6(cc & 31); c.g = (uint8_t)up6(cc >> 5 & 31); c.b = (uint8_t)up6(cc >> 10 & 31);
     c.a = cc >> 16 & 31; c.id = cc >> 24 & 63; c.fog = cc >> 15 & 1; c.trans = 0;
@@ -668,6 +747,7 @@ void sx_gx_draw(uint16_t *out)
     qsort(order, (size_t)solid, sizeof(*order), by_y);
     if (flushed_sort) qsort(order + solid, (size_t)(n - solid), sizeof(*order), by_y);
     for (i = 0; i < n; i++) draw_poly(order[i]);
+    sx_stats.drawn = drawn;
     if (control & GL_FOG) fog();
     for (i = 0; i < SX_W * SX_H; i++) {
         const Px *d = &fb[i / SX_W][i % SX_W];

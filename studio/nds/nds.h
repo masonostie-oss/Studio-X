@@ -61,13 +61,48 @@ void touchRead(touchPosition *t);
 #define RGB15(r, g, b) ((uint16_t)((r) | ((g) << 5) | ((b) << 10)))
 #define REG_BG0CNT (*(vu16 *)(uintptr_t)0x04000008)
 #define BG_PRIORITY(n) (n)
+/* layers 2 and 3 are turned and scaled by these: 256 is one pixel; X and Y place the screen's corner, in 256ths */
+#define SX_BGR16(at) (*(vs16 *)(uintptr_t)(0x04000000 + (at)))
+#define SX_BGR32(at) (*(vs32 *)(uintptr_t)(0x04000000 + (at)))
+#define REG_BG2PA SX_BGR16(0x20)
+#define REG_BG2PB SX_BGR16(0x22)
+#define REG_BG2PC SX_BGR16(0x24)
+#define REG_BG2PD SX_BGR16(0x26)
+#define REG_BG2X  SX_BGR32(0x28)
+#define REG_BG2Y  SX_BGR32(0x2C)
+#define REG_BG3PA SX_BGR16(0x30)
+#define REG_BG3PB SX_BGR16(0x32)
+#define REG_BG3PC SX_BGR16(0x34)
+#define REG_BG3PD SX_BGR16(0x36)
+#define REG_BG3X  SX_BGR32(0x38)
+#define REG_BG3Y  SX_BGR32(0x3C)
+#define REG_BG2PA_SUB SX_BGR16(0x1020)
+#define REG_BG2PB_SUB SX_BGR16(0x1022)
+#define REG_BG2PC_SUB SX_BGR16(0x1024)
+#define REG_BG2PD_SUB SX_BGR16(0x1026)
+#define REG_BG2X_SUB  SX_BGR32(0x1028)
+#define REG_BG2Y_SUB  SX_BGR32(0x102C)
+#define REG_BG3PA_SUB SX_BGR16(0x1030)
+#define REG_BG3PB_SUB SX_BGR16(0x1032)
+#define REG_BG3PC_SUB SX_BGR16(0x1034)
+#define REG_BG3PD_SUB SX_BGR16(0x1036)
+#define REG_BG3X_SUB  SX_BGR32(0x1038)
+#define REG_BG3Y_SUB  SX_BGR32(0x103C)
+extern uint16_t sx_bg_palette[2][256];        /* the main and the sub engine's; colour 0 fills what no layer covers */
+#define BG_PALETTE     sx_bg_palette[0]
+#define BG_PALETTE_SUB sx_bg_palette[1]
 enum { MODE_0_2D = 0x10000, MODE_5_2D = 0x10005, MODE_0_3D = 0x10108, MODE_5_3D = 0x1010D };
 void videoSetMode(uint32_t mode);
 void videoSetModeSub(uint32_t mode);
+void videoBgEnable(int layer);
+void videoBgDisable(int layer);
+void videoBgEnableSub(int layer);
+void videoBgDisableSub(int layer);
 #define VRAM_OFFSET(n) ((n) << 3)
 enum { VRAM_A_LCD = 0, VRAM_B_LCD = 0, VRAM_C_LCD = 0, VRAM_D_LCD = 0, VRAM_E_LCD = 0, VRAM_F_LCD = 0, VRAM_G_LCD = 0,
        VRAM_A_MAIN_BG = 1, VRAM_A_MAIN_BG_0x06000000 = 1, VRAM_B_MAIN_BG = 1 | VRAM_OFFSET(1),
-       VRAM_B_MAIN_BG_0x06000000 = 1, VRAM_C_MAIN_BG_0x06000000 = 1, VRAM_C_SUB_BG = 4, VRAM_C_SUB_BG_0x06200000 = 4,
+       VRAM_B_MAIN_BG_0x06000000 = 1, VRAM_C_MAIN_BG_0x06000000 = 1, VRAM_B_MAIN_BG_0x06020000 = 1 | VRAM_OFFSET(1), VRAM_A_MAIN_BG_0x06020000 = 1 | VRAM_OFFSET(1),
+       VRAM_D_MAIN_BG_0x06040000 = 1 | VRAM_OFFSET(2), VRAM_E_MAIN_BG = 1, VRAM_C_SUB_BG = 4, VRAM_C_SUB_BG_0x06200000 = 4,
        VRAM_A_TEXTURE = 3, VRAM_A_TEXTURE_SLOT0 = 3, VRAM_A_TEXTURE_SLOT1 = 3 | VRAM_OFFSET(1),
        VRAM_B_TEXTURE = 3 | VRAM_OFFSET(1), VRAM_B_TEXTURE_SLOT0 = 3, VRAM_B_TEXTURE_SLOT1 = 3 | VRAM_OFFSET(1),
        VRAM_C_TEXTURE = 3 | VRAM_OFFSET(2), VRAM_C_TEXTURE_SLOT2 = 3 | VRAM_OFFSET(2),
@@ -85,13 +120,18 @@ void sx_vram(int bank, int mode);
 #define vramSetBankF(m) sx_vram(5, (m))
 #define vramSetBankG(m) sx_vram(6, (m))
 typedef enum { BgType_Text8bpp, BgType_Text4bpp, BgType_Rotation, BgType_ExRotation, BgType_Bmp8, BgType_Bmp16 } BgType;
-typedef enum { BgSize_B16_128x128, BgSize_B16_256x256, BgSize_B16_512x256, BgSize_B16_512x512 } BgSize;
+typedef enum { BgSize_B8_128x128, BgSize_B8_256x256, BgSize_B8_512x256, BgSize_B8_512x512, BgSize_B16_128x128, BgSize_B16_256x256, BgSize_B16_512x256, BgSize_B16_512x512 } BgSize;
 int  bgInit(int layer, BgType type, BgSize size, int map_base, int tile_base);
 int  bgInitSub(int layer, BgType type, BgSize size, int map_base, int tile_base);
 uint16_t *bgGetGfxPtr(int id);
 void bgSetPriority(int id, unsigned priority);
 void bgShow(int id);
 void bgHide(int id);
+
+/* the text console on the bottom screen: 32 x 24 letters. printf goes there (sx_heap.h) */
+typedef struct { int id; } PrintConsole;
+PrintConsole *consoleDemoInit(void);
+void consoleClear(void);
 
 /* ---- sound */
 typedef enum { SoundFormat_16Bit = 1, SoundFormat_8Bit = 0, SoundFormat_PSG = 3, SoundFormat_ADPCM = 2 } SoundFormat;
@@ -176,6 +216,12 @@ void glScalef32(int x, int y, int z);
 void glRotateXi(int a);
 void glRotateYi(int a);
 void glRotateZi(int a);
+void glRotateX(float degrees);
+void glRotateY(float degrees);
+void glRotateZ(float degrees);
+void glTranslatef(float x, float y, float z);
+void glScalef(float x, float y, float z);
+void gluPerspective(float fovy, float aspect, float n, float f);
 void glFrustumf32(int l, int r, int b, int t, int n, int f);
 void gluPerspectivef32(int fovy, int aspect, int n, int f);
 void glBegin(int type);

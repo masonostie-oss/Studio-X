@@ -1,0 +1,7 @@
+# Voxel X: how to build its DSi front end for Studio-X. SRC is a checkout of the Voxel-X repo.
+GAME_SRC     := $(wildcard $(SRC)/core/*.c) $(wildcard $(SRC)/ow-core/*.c) $(wildcard $(SRC)/app/*.c) $(SRC)/plat/ds/main.c
+GAME_VERSION := $(shell sed -n 's/^.define VERSION "\(.*\)"/\1/p' $(SRC)/app/app.c)
+# as in its Makefile.ds; app_scene goes through game.c so the world it draws can be read
+GAME_FLAGS   := -std=gnu2x -DLIGHT_Q=8192
+FRONT_FLAGS  := -Dapp_scene=sx_voxel_scene
+FRONT        := $(SRC)/plat/ds/main.c

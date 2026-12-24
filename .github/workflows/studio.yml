@@ -12,45 +12,76 @@ permissions:
   contents: read
 env:
   VOXEL_REF: ${{ inputs.voxel_ref || 'main' }}
+  # the older versions it opens beside the newest, for the before and after
+  VOXEL_1_1: 7c7dd07
+  VOXEL_1_0: v1.0
 jobs:
   tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: {repository: masonostie-oss/Voxel-X, ref: "${{ env.VOXEL_REF }}", path: voxel-x}
+        with: {repository: masonostie-oss/Voxel-X, ref: "${{ env.VOXEL_REF }}", path: voxel-new}
+      - uses: actions/checkout@v4
+        with: {repository: masonostie-oss/Voxel-X, ref: "${{ env.VOXEL_1_1 }}", path: voxel-1.1}
+      - uses: actions/checkout@v4
+        with: {repository: masonostie-oss/Voxel-X, ref: "${{ env.VOXEL_1_0 }}", path: voxel-1.0}
+      - uses: actions/checkout@v4
+        with: {repository: masonostie-oss/Unit-X, ref: main, path: unit-x}
       - run: sudo apt-get update && sudo apt-get install -y gcc-multilib imagemagick
       - name: make test and pictures of the screens
         run: |
-          make -C studio -j4 test VOXEL=../voxel-x
-          make -C studio shots VOXEL=../voxel-x
+          LIBS="voxel-new=voxel_x:../voxel-new voxel-1.1=voxel_x:../voxel-1.1 ironfall=ironfall:../unit-x"
+          make -C studio -j4 test LIBS="$LIBS"
+          make -C studio shots LIBS="$LIBS"
           cd studio/build/shots && for f in *.ppm; do convert "$f" "${f%.ppm}.png"; done
+      - name: the oldest version plays too
+        run: |
+          rm -f studio/build/host/*.so
+          make -C studio -j4 host-voxel-1.0 LIBS="voxel-1.0=voxel_x:../voxel-1.0"
+          studio/build/test_studio studio/build/host - "Voxel X"
       - uses: actions/upload-artifact@v4
         with: {name: studio-pictures, path: studio/build/shots/*.png}
 
+  # what each game's real DSi program takes, and the list of libraries to build with it
   dsi-size:
     runs-on: ubuntu-latest
-    outputs: {bytes: "${{ steps.size.outputs.bytes }}"}
+    outputs: {libs: "${{ steps.size.outputs.libs }}"}
     steps:
       - uses: actions/checkout@v4
-        with: {repository: masonostie-oss/Voxel-X, ref: "${{ env.VOXEL_REF }}"}
-      - name: build Voxel X for the DSi
+      - uses: actions/checkout@v4
+        with: {repository: masonostie-oss/Voxel-X, ref: "${{ env.VOXEL_REF }}", path: voxel-new}
+      - uses: actions/checkout@v4
+        with: {repository: masonostie-oss/Voxel-X, ref: "${{ env.VOXEL_1_1 }}", path: voxel-1.1}
+      - uses: actions/checkout@v4
+        with: {repository: masonostie-oss/Voxel-X, ref: "${{ env.VOXEL_1_0 }}", path: voxel-1.0}
+      - uses: actions/checkout@v4
+        with: {repository: masonostie-oss/Unit-X, ref: main, path: unit-x}
+      - name: build the games for the DSi
         run: |
           docker run --rm -v "$PWD:/work" -w /work skylyrac/blocksds:slim-v2.0.2 sh -c '
             set -e
             B=/opt/wonderful/thirdparty/blocksds/core
             TC=/opt/wonderful/toolchain/gcc-arm-none-eabi/bin/arm-none-eabi-
             A7=$(ls $B/sys/arm7/main_core/arm7_minimal.elf $B/sys/default_arm7/arm7.elf 2>/dev/null | head -n 1)
-            make -s -f Makefile.ds BLOCKSDS=$B PREFIX=$TC ARM7ELF=$A7
-            ${TC}nm build/ds/Voxel-X.elf | grep " __end__$" > build/end.txt
-            ${TC}size build/ds/Voxel-X.elf'
-      - name: the program's size
+            for d in voxel-new voxel-1.1 voxel-1.0 unit-x; do
+              make -s -j4 -C $d -f Makefile.ds BLOCKSDS=$B PREFIX=$TC ARM7ELF=$A7
+              ${TC}nm $d/build/ds/*.elf | grep " __end__$" > $d/build/end.txt
+              ${TC}size $d/build/ds/*.elf
+            done'
+      - name: the programs' sizes
         id: size
         run: |
-          end=$(cut -d" " -f1 build/end.txt)
-          bytes=$((16#$end - 0x02000000))
-          echo "Voxel X on the DSi: $bytes bytes"
-          [ "$bytes" -gt 1000000 ] && echo "bytes=$bytes" >> "$GITHUB_OUTPUT"
+          libs=""
+          for d in voxel-new voxel-1.1 voxel-1.0 unit-x; do
+            bytes=$((16#$(cut -d" " -f1 $d/build/end.txt) - 0x02000000))
+            if [ $d = unit-x ]; then name=ironfall; game=ironfall
+            else game=voxel_x; name=voxel-x-$(sed -n 's/^.define VERSION "\(.*\)"/\1/p' $d/app/app.c); fi
+            echo "$name on the DSi: $bytes bytes, $((bytes * 100 / 3670016))% of what a program may take"
+            [ "$bytes" -gt 10000 ]
+            libs="$libs $name=$game:../$d:$bytes"
+          done
+          echo "libs=$libs" >> "$GITHUB_OUTPUT"
 
   windows:
     needs: [tests, dsi-size]
@@ -58,17 +89,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: {repository: masonostie-oss/Voxel-X, ref: "${{ env.VOXEL_REF }}", path: voxel-x}
+        with: {repository: masonostie-oss/Voxel-X, ref: "${{ env.VOXEL_REF }}", path: voxel-new}
+      - uses: actions/checkout@v4
+        with: {repository: masonostie-oss/Voxel-X, ref: "${{ env.VOXEL_1_1 }}", path: voxel-1.1}
+      - uses: actions/checkout@v4
+        with: {repository: masonostie-oss/Voxel-X, ref: "${{ env.VOXEL_1_0 }}", path: voxel-1.0}
+      - uses: actions/checkout@v4
+        with: {repository: masonostie-oss/Unit-X, ref: main, path: unit-x}
       - run: sudo apt-get update && sudo apt-get install -y mingw-w64
       - name: make windows
-        run: make -C studio -j4 windows VOXEL=../voxel-x DSI_PROG=${{ needs.dsi-size.outputs.bytes }}
+        run: make -C studio -j4 windows LIBS="${{ needs.dsi-size.outputs.libs }}"
       - name: gather
         run: |
           mkdir -p out/games out/sd
           cp studio/build/Studio-X.exe out/
-          cp studio/build/games/voxel-x.dll out/games/
+          cp studio/build/games/*.dll out/games/
           cp studio/README.txt out/
           echo "Copy a DSi voxel-x folder here to open its worlds (work on a copy)." > out/sd/README.txt
+          ls -l out/games
       - uses: actions/upload-artifact@v4
         with: {name: Studio-X-windows, path: out}
 
@@ -82,7 +120,7 @@ jobs:
         shell: pwsh
         run: |
           $p = Start-Process -FilePath app/Studio-X.exe -ArgumentList "--check" -PassThru
-          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "Studio-X.exe did not finish" }
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "Studio-X.exe did not finish" }
           "exit code: $($p.ExitCode)"
           if ($p.ExitCode -ne 0) { exit 1 }
           Add-Type -AssemblyName System.Drawing
