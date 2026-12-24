@@ -304,9 +304,29 @@ int main(int argc, char **argv)
     }
     st.check_on = v;
 
+    /* another world while one is being recorded: the replay ends with what it has, and is a good one */
+    go(TAB_PLAY);
+    frames(60);
+    key(&in.replay);
+    play(400);
+    CHECK(st.tape.recording);
+    for (i = 0; ; i++) { SxInput q; memset(&q, 0, sizeof(q)); if (st.game->info->place(st.place_pick, i, &q) <= 0) break; st.game->step(&q); }
+    frames(60);
+    CHECK(!st.tape.recording && !st.tape.want && st.tape.r.pieces == 1 && st.tape.r.seconds >= 5);
+    go(TAB_REPLAYS);
+    CHECK(st.nreplay == 2);
+    for (i = 0; i < st.nreplay && strcmp(st.replay[i].r.dir, st.tape.r.dir); i++) ;
+    CHECK(i < st.nreplay);
+    st.replay_sel = i;
+    press_check();
+    CHECK(check_row() == CHECK_SAME);
+    fs_remove_tree(st.tape.r.dir);
+    st.replay_listed = 0;
+    go(TAB_PLAY);
+
     /* the bug button: the game holds still while you type, and the zip has it all and plays again */
     go(TAB_PLAY);
-    play(300);
+    play(4600);
     n = (int)st.game->stats->frames;
     key(&in.bug);
     CHECK(st.ask == ASK_BUG);
@@ -326,7 +346,7 @@ int main(int argc, char **argv)
     CHECK(st.tape.on && !st.game->stats->fatal);          /* and the game plays on */
     in.dropped = st.last_bug; frames(1); in.dropped = NULL;
     CHECK(st.tab == TAB_REPLAYS && st.nreplay == 2 && strstr(st.replay[st.replay_sel].r.note, "the fence"));
-    CHECK(st.replay[st.replay_sel].r.seconds >= 35);
+    CHECK(st.replay[st.replay_sel].r.seconds >= 60);
     press_check();
     CHECK(check_row() == CHECK_SAME);
     frames(1);

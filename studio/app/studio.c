@@ -183,7 +183,7 @@ void studio_end_replay(Studio *s)
     if (!s->tape.want && !s->tape.recording) return;
     secs = tape_stop(&s->tape);
     s->replay_listed = 0;
-    if (secs > 0) snprintf(b, sizeof(b), "%s, %d:%02d. It's in the Replays tab.", own ? "You left the world, so the replay ended" : "Replay saved", secs / 60, secs % 60);
+    if (secs > 0) snprintf(b, sizeof(b), "%s, %d:%02d. It's in the Replays tab.", own ? "The replay ended with that world" : "Replay saved", secs / 60, secs % 60);
     else snprintf(b, sizeof(b), secs ? "The replay could not be written. Is the disk full?" : "Nothing was recorded.");
     studio_say(s, b);
 }

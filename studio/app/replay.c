@@ -242,12 +242,12 @@ static int cut(Tape *t)
     int next;
     if (t->on) hear(t);
     if (!(from = g->info->save_now(extra))) return 0;
-    if (t->on && t->recording && !keep(t, t->at, &t->r)) return 0;
     next = t->on ? (t->at + 1) % (TAPE_KEEP + 1) : t->at;
     ring_dir(to, next);
     fs_remove_tree(to);
     if (!fs_copy_tree(from, to, WORLD_MOST)) { t->too_big = 1; return 0; }
     if (!g->start_from(to, extra, SX_GO_ON)) return 0;
+    if (t->on && t->recording && !keep(t, t->at, &t->r)) { t->r.pieces = -1; return 0; }
     if (t->on && t->kept < TAPE_KEEP) t->kept++;
     t->at = next;
     piece_clear(&t->p[next], g->info);
@@ -257,6 +257,13 @@ static int cut(Tape *t)
     us = t->us() - us;
     t->gap = us > 120000 ? PIECE_GAP * 4 : PIECE_GAP;     /* a big world: less often, so it is hardly felt */
     return 1;
+}
+static void end_early(Tape *t)                /* a replay that can't go on ends with what it has */
+{
+    if (!t->recording) return;
+    if (t->r.pieces >= 0 && !keep(t, t->at, &t->r)) t->r.pieces = -1;
+    t->recording = 0;
+    t->want = -1;
 }
 void tape_open(Tape *t, const SxGame *g, uint32_t (*us)(void))
 {
@@ -276,9 +283,7 @@ void tape_frame(Tape *t)
     if (t->on) {
         hear(t);
         if (g->broke()) {
-            Piece *p = &t->p[t->at];
-            if (t->recording) { if (!keep(t, t->at, &t->r)) t->r.pieces = -1; t->recording = 0; t->want = -1; }
-            (void)p;
+            end_early(t);
             lose(t);
         }
     }
@@ -286,7 +291,7 @@ void tape_frame(Tape *t)
     if (t->on && !t->want && t->p[t->at].steps < t->gap * t->p[t->at].rate) return;
     if (g->info->busy && g->info->busy()) return;
     if (!cut(t)) {
-        if (t->recording) { t->recording = 0; t->want = -1; }
+        end_early(t);
         lose(t);
         t->wait = 60;
         return;
