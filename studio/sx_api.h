@@ -5,7 +5,7 @@
 #define SX_API_H
 #include <stdint.h>
 
-#define SX_ABI 3
+#define SX_ABI 4
 #define SX_W 256
 #define SX_H 192
 #define SX_AUDIO_RATE 32768
@@ -87,6 +87,31 @@ enum { SX_GO_ON, SX_LOAD };
 #define SX_CHOICES 8
 typedef struct { const char *name; const char *const *option; } SxChoice;   /* option ends with NULL */
 
+/* ---- numbers that can be changed while the game runs (live tuning and the data tables). A table has rows (creatures, blocks)
+ * and columns (health, speed). Values are the game's own whole numbers; a column says how to show them: v * mul / div with
+ * so many places, then the unit. Studio-X takes what a game starts with as normal */
+#define SX_TABLES 8
+#define SX_COLUMNS 6
+#define SX_YES_NO -1                  /* as places: 0 is no, 1 is yes */
+typedef struct {
+    const char *name;
+    int32_t lowest, highest, step;            /* step: what - and + do */
+    int32_t mul, div; int places;
+    const char *unit;
+} SxColumn;
+typedef struct {
+    const char *name, *about;                 /* about: one line under the table */
+    const SxColumn *column;                   /* ends with a NULL name; NULL: a table of single numbers, each with its own cell() */
+    int rows;
+    const char *(*id)(int row);               /* the row's name in files: never changes from version to version, no '|' */
+    const char *(*row)(int row);              /* and for people */
+    const char *(*group)(int row);            /* single numbers: the heading it goes under */
+    const SxColumn *(*cell)(int row, int col);
+    const char *(*word)(int row, int col);    /* after the number, such as "stick"; NULL: nothing */
+    int  (*get)(int row, int col, int32_t *v);    /* 0: this row has no such number */
+    void (*set)(int row, int col, int32_t v);     /* from the next tick on */
+} SxTable;
+
 /* What a game tells Studio-X about itself, in studio/games/<game>/game.c. Anything it doesn't have stays NULL or 0 and
  * the app leaves that part out */
 typedef struct {
@@ -125,6 +150,7 @@ typedef struct {
     int  (*place)(const int *pick, int frame, SxInput *in);
     int  (*place_right)(const int *pick, char *why, int n);
     const char *const *ready;                   /* ready-made scenes, "Name|Place=Desert|Time=Noon": first options for the rest */
+    const SxTable *tables;                      /* ends with a NULL name, at most SX_TABLES */
 } SxGameInfo;
 
 typedef struct {

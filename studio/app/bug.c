@@ -35,7 +35,7 @@ static void what(Studio *s, const char *note, const char *date, int secs, int wo
     const SxStats *t = s->game->stats;
     StudioBar bar[STUDIO_BARS];
     FactRow v;
-    char l[200], u[16], m[16];
+    char l[200], m2[160], u[16], m[16];
     int i, k;
     snprintf(b, n, "%s\r\n\r\nGame: %s %s\r\nDate: %s\r\nReported from: %s\r\n", note[0] ? note : "(nothing written)", info->name, info->version, date,
              s->home ? "a scene's practice world" : "the player's own world");
@@ -54,6 +54,13 @@ static void what(Studio *s, const char *note, const char *date, int secs, int wo
             else snprintf(l, sizeof(l), "  %s: %d\r\n", info->facts[i].name, (int)v[i]);
             add(b, n, l);
         }
+    }
+    if (s->nums.changed) {
+        int t, r, c;
+        i = 0;
+        snprintf(l, sizeof(l), "\r\nNumbers you had changed (all %d are in numbers.txt):\r\n", s->nums.changed);
+        add(b, n, l);
+        for (k = 0; k < 12 && numbers_next(&s->nums, &i, &t, &r, &c); k++) { numbers_line(&s->nums, t, r, c, m2, sizeof(m2)); snprintf(l, sizeof(l), "  %.150s\r\n", m2); add(b, n, l); }
     }
     add(b, n, "\r\nDSi budget then:\r\n");
     k = st_measure(s->game, bar);
@@ -98,6 +105,14 @@ int bug_save(Studio *s, const char *note)
     }
     if (secs) zip_tree(&z, "replay", WORK);
     if (tape_can(s->game) && !s->game->stats->fatal && (dir = s->game->info->save_now(extra)) != NULL) { zip_tree(&z, "world", dir); world = 1; }
+    if (s->nums.changed && numbers_write(&s->nums, TAPE_DIR "/numbers.txt", when)) {
+        FILE *f = fopen(TAPE_DIR "/numbers.txt", "rb");
+        static char list[256 * 1024];
+        n = f ? fread(list, 1, sizeof(list), f) : 0;
+        if (f) fclose(f);
+        if (n) zip_file(&z, "numbers.txt", list, n);
+        remove(TAPE_DIR "/numbers.txt");
+    }
     what(s, note, when, secs, world, text, sizeof(text));
     zip_file(&z, "what.txt", text, strlen(text));
     ok = zip_end(&z);
@@ -119,12 +134,13 @@ static void done(Studio *s)
     s->ask = ASK_NONE;
     if (was == ASK_BUG) bug_save(s, s->ask_text);
     else if (was == ASK_SCENE) scene_save(s, s->ask_text);
+    else if (was == ASK_NUMBER) tune_typed(s, s->ask_text);
     else replay_rename(s, s->ask_text);
 }
 void ask_box(Studio *s, const StudioInput *in, OwCanvas *c)
 {
-    static const char *const HEAD[] = { "", "What looked wrong?", "Name this scene", "Name this replay" };
-    int most = s->ask == ASK_BUG ? ASK_LEN : s->ask == ASK_SCENE ? 31 : 38, n = (int)strlen(s->ask_text), w = 520, h = 96, x = (c->w - w) / 2, y = 130, cut;
+    static const char *const HEAD[] = { "", "What looked wrong?", "Name this scene", "Name this replay", "Type the number" };
+    int most = s->ask == ASK_BUG ? ASK_LEN : s->ask == ASK_SCENE ? 31 : s->ask == ASK_NUMBER ? 12 : 38, n = (int)strlen(s->ask_text), w = 520, h = 96, x = (c->w - w) / 2, y = 130, cut;
     char b[ASK_LEN + 4];
     OwUiInput u;
     memset(&u, 0, sizeof(u));
@@ -136,6 +152,14 @@ void ask_box(Studio *s, const StudioInput *in, OwCanvas *c)
     ow_fill(c, x, y, w, h, PANEL);
     st_text(c, x + 10, y + 8, HEAD[s->ask], INK);
     if (s->ask == ASK_BUG) st_right(c, x + w - 10, y + 8, "The picture is from when you pressed the button.", DIM);
+    if (s->ask == ASK_NUMBER) {
+        const SxColumn *q = numbers_cell(&s->nums, s->num_table, s->num_row, s->num_col);
+        char lo[24], hi[24], r[96];
+        numbers_text(q, q->lowest, lo, sizeof(lo));
+        numbers_text(q, q->highest, hi, sizeof(hi));
+        snprintf(r, sizeof(r), "%.24s: from %s to %s", q->name, lo, hi);
+        st_right(c, x + w - 10, y + 8, r, DIM);
+    }
     ow_fill(c, x + 10, y + 22, w - 20, 34, BACK);
     snprintf(b, sizeof(b), "%s_", s->ask_text);
     cut = ow_ui_wrap_at(b, w - 32);
@@ -145,8 +169,8 @@ void ask_box(Studio *s, const StudioInput *in, OwCanvas *c)
         b[cut] = 0;
     }
     st_text(c, x + 16, y + 29, b, INK);
-    if (ow_ui_button_lit(&s->ask_ui, c, x + 10, y + 66, 110, 22, "Save", 1) || in->enter) { ow_ui_end(&s->ask_ui); done(s); return; }
+    if (ow_ui_button_lit(&s->ask_ui, c, x + 10, y + 66, 110, 22, s->ask == ASK_NUMBER ? "Set it" : "Save", 1) || in->enter) { ow_ui_end(&s->ask_ui); done(s); return; }
     if (ow_ui_button(&s->ask_ui, c, x + 128, y + 66, 90, 22, "Cancel") || in->esc) s->ask = ASK_NONE;
-    st_right(c, x + w - 10, y + 73, s->ask == ASK_BUG ? "Your world and last moves go with it." : "Enter saves it.", DIM);
+    st_right(c, x + w - 10, y + 73, s->ask == ASK_BUG ? "Your world and last moves go with it." : s->ask == ASK_NUMBER ? "Enter sets it." : "Enter saves it.", DIM);
     ow_ui_end(&s->ask_ui);
 }

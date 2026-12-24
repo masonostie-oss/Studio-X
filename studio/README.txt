@@ -10,6 +10,8 @@ START
 THE TABS
   Games         pick a game, and which version of it
   Play          both screens, and the budget bars
+  Numbers       change how the game plays, its creatures, blocks, items and
+                recipes, while you play
   Scenes        jump to a place, a time, a kit, some creatures. Save your own
   Replays       play a recording again on any version, and see what changed
   Before/after  two versions side by side on the same buttons. "Stress test both"
@@ -31,6 +33,22 @@ CONTROLS
   F8              report a bug
   F9, F12         start or stop a clip, take a picture
   F11             full screen
+
+NUMBERS
+  "How it plays" has a slider for each number: walking, jumping, gravity, hunger,
+  damage and more. Move one and you feel it right away. The grey tick is where the
+  game has it, and "x" puts it back. Creatures, Blocks, Items and Recipes are tables:
+  click a column's name to sort, click a number to change it, click it again to type
+  one. Search finds a row by name.
+  "Save your changes" makes a small text file in the "numbers" folder. Send it to have
+  them put into the game, or drop it on the window to use them again. "Bring back the
+  last" takes the newest one. Close with changes not saved and they are kept in a file
+  too. The game's own files never change here.
+  Your numbers go along to a scene and to another version that has them. A replay
+  remembers the numbers it was played with. In the Replays tab, switch "The game's
+  numbers" to "Your numbers" to see what yours do to an old replay.
+  New health is for creatures that appear after, new light for blocks you place after.
+  A world you play with changed numbers is still your world: use a scene to try things.
 
 SCENES
   Pick from the list, or change any row with < and > or the wheel, then "Go there".

@@ -119,11 +119,11 @@ static uint32_t folder_sum(const char *dir)
 /* to a tab, by pressing on it as a player would */
 static void go(int tab)
 {
-    static const int X[TAB_COUNT] = { 96, 147, 200, 262, 341, 431, 509, 573 };
+    static const int X[TAB_COUNT] = { 95, 143, 197, 258, 318, 393, 476, 549, 610 };
     if (st.tab != tab) tap(X[tab], 8);
     CHECK(st.tab == tab);
 }
-static int find_game(const char *name, int nth)
+static int __attribute__((unused)) find_game(const char *name, int nth)
 {
     int i;
     for (i = 0; i < host.n; i++) if (!strcmp(host.g[i].name, name) && !nth--) return i;

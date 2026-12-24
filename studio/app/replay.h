@@ -6,12 +6,15 @@
 #define SX_REPLAY_H
 #include "../sx_api.h"
 #include "files.h"
+#include "numbers.h"
 
 #define PIECES_MAX 100
 #define TAPE_KEEP 3                           /* finished pieces kept for the bug button: at least the last minute */
 #define TAPE_DIR "sxlast"
 #define REPLAY_DIR "replays"
 typedef int32_t FactRow[SX_FACTS];
+/* a number that was not as the game has it: set before the step at. The piece's first ones are at 0 */
+typedef struct { int at; int32_t v; char key[KEY_LEN]; } NumberAt;
 
 typedef struct {
     uint8_t extra[SX_EXTRA];
@@ -21,6 +24,8 @@ typedef struct {
     int facts, fact_room;
     char name[SX_FACTS][28];                  /* of the facts, as the version that wrote them has them */
     int names;
+    NumberAt *number;
+    int numbers, number_room;
 } Piece;
 void piece_free(Piece *p);
 int  piece_load(Piece *p, const char *dir);   /* from a piece's folder; 1 = good */
@@ -46,9 +51,11 @@ typedef struct {
     int want, recording;                      /* a replay should start as soon as it can; one is running */
     Replay r;
     uint32_t (*us)(void);
+    const Numbers *nums;                      /* the player's changed numbers go into every piece; NULL: none */
 } Tape;
 void tape_open(Tape *t, const SxGame *g, uint32_t (*us)(void));    /* another game, or a fresh start; g NULL: none */
 void tape_frame(Tape *t);                     /* after each of the game's frames */
+void tape_number(Tape *t, const char *key, int32_t v);    /* one was changed just now */
 int  tape_can(const SxGame *g);               /* this game can be recorded */
 void tape_record(Tape *t, const char *date);
 int  tape_seconds(const Tape *t);             /* of the replay being recorded */
@@ -64,12 +71,17 @@ typedef struct {
     Piece p;
     int stage;                                /* 0 getting into the game, 1 in it, -1 it can't */
     int frame, piece, loads;
+    Numbers nums;                             /* this copy's, and the next of the piece's to set */
+    int next_number, lacks;                   /* lacks: this many are not in this version */
+    const Numbers *mine;                      /* the player's changes on top, to see what they do; NULL: only the piece's own */
     char why[80];
 } Player;
-void player_start(Player *q, const SxGame *g, const char *card, const Replay *r);
+void player_start(Player *q, const SxGame *g, const char *card, const Replay *r, const Numbers *mine);
 int  player_enter(Player *q);                 /* a frame of getting in: 1 = there, 0 = not yet, -1 = it can't, with why */
 int  player_piece(Player *q, int piece);      /* loads a piece and its world: 1, or 0 with why */
 int  player_step(Player *q, int step);        /* plays a step now: 1, or 0: the game never took it, or it stopped (why) */
+int  player_waits(const Player *q, int step);    /* 1: a number changes right before this step */
+void player_numbers(Player *q, int step);     /* sets those due by it */
 void player_free(Player *q);
 
 typedef struct { int fact, kind, piece, second; int32_t was, is; } Differ;
@@ -85,7 +97,7 @@ typedef struct {
     int rows, room, of_piece[PIECES_MAX];
     int done_seconds;
 } Check;
-void check_start(Check *k, const SxGame *g, const char *card, const Replay *r);
+void check_start(Check *k, const SxGame *g, const char *card, const Replay *r, const Numbers *mine);
 void check_work(Check *k, uint32_t (*us)(void), uint32_t budget);   /* for so many microseconds */
 void check_line(const Check *k, char *b, size_t n);     /* the result in one line */
 void differ_line(const Check *k, int i, char *b, size_t n);
