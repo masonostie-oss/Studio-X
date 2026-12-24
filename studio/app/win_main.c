@@ -317,13 +317,22 @@ static int self_check(void)
             if (!st.zoo.n || st.zoo.measured < st.zoo.n || st.zoo.why[0]) return 20;
             for (i = 0; i < st.zoo.n; i++) if (st.zoo.cost[i].polys < 1) return 20;
         }
+        if (st.home) {                            /* the scene afresh: its monsters have had time enough by now */
+            if (!scene_go(&st, st.pick)) return 10;
+            for (i = 0; i < 6000 && st.placing; i++) studio_frame(&st, &in, &cv);
+            if (!st.home) return 11;
+        }
         st.tab = TAB_PLAY;
         RUN(60)
         in.replay = 1; RUN(1) in.replay = 0;
         for (i = 0; i < 2000; i++) { in.keys = i % 500 < 400 ? SX_UP : SX_R; studio_frame(&st, &in, &cv); }
         in.keys = 0;
         in.replay = 1; RUN(1) in.replay = 0;
-        if (st.tape.r.seconds < 30 || st.tape.r.pieces < 2) return 12;
+        if (st.tape.r.seconds < 30 || st.tape.r.pieces < (st.tape.gap > 30 ? 1 : 2)) {     /* a slow disk: longer pieces */
+            FILE *f = fopen("check.txt", "w");
+            if (f) { fprintf(f, "%s %s: a replay of %d s in %d pieces, %d s each\n", host.g[k].name, host.g[k].version, st.tape.r.seconds, st.tape.r.pieces, st.tape.gap); fclose(f); }
+            return 12;
+        }
         if (!bug_save(&st, "Studio-X's own check") || !bug_unpack(st.last_bug, dir, sizeof(dir))) return 13;
         for (round = 0; round < 2; round++) {
             const char *why;

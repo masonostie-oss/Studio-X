@@ -120,6 +120,8 @@ jobs:
           $p = Start-Process -FilePath app/Studio-X.exe -ArgumentList "--check" -PassThru
           if (-not $p.WaitForExit(240000)) { $p.Kill(); throw "Studio-X.exe did not finish" }
           "exit code: $($p.ExitCode)"
+          if (Test-Path check.txt) { Get-Content check.txt }
+          if (Test-Path app/check.txt) { Get-Content app/check.txt }
           if ($p.ExitCode -ne 0) { exit 1 }
           Add-Type -AssemblyName System.Drawing
           $b = [System.Drawing.Bitmap]::FromFile((Resolve-Path app/check.bmp))

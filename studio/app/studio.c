@@ -533,6 +533,8 @@ void studio_frame(Studio *s, const StudioInput *in, OwCanvas *c)
     char b[64];
     int i, x, was = s->tab;
 
+    if (s->tab != TAB_PAIR && s->twin.stage) pair_leave(s);          /* left by another way than its button up here */
+    if (s->tab != TAB_CREATURES && (s->zoo.g[0] || s->zoo.g[1])) creatures_leave(s);
     if (s->ask) {                                        /* a text is being typed: all else holds still */
         memset(&still, 0, sizeof(still));
         still.ptr_x = still.ptr_y = -1;
