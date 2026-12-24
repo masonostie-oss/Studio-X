@@ -32,6 +32,13 @@ void sx_voxel_scene(Scene *s)
     if (in_game && world->save && !app_save) { app_save = world->save; app_leaving = world->checkpoint; }
 }
 
+/* the scene behind the menus (from 1.2): the game draws it once, a little a frame, while a menu is open */
+#ifdef STILL_W
+static int title_settling(void) { StillView v; app_still_view(&v); return !v.step; }
+#else
+#define title_settling NULL
+#endif
+
 static int meter(int i, SxMeter *m)
 {
     if (i || !world || world->chunks_total <= 0) return 0;
@@ -745,7 +752,7 @@ static int world_tile(int32_t tx, int32_t tz, uint16_t px[256])
 }
 
 const SxGameInfo sx_info = {
-    .name = "Voxel X", .version = SX_GAME_VERSION, .about = "Dig, build and survive", .cover = 100,
+    .name = "Voxel X", .version = SX_GAME_VERSION, .about = "Dig, build and survive", .cover = 100, .settling = title_settling,
     .meter = meter, .tex_count = tex_count, .tex_get = tex_get, .scene_names = SCENES, .scene = scene,
     .world_list = world_list, .world_open = world_open, .world_tile = world_tile, .world_close = world_close,
     .step_bytes = STEP, .steps_a_second = 20, .facts = FACTS, .look = look, .run = run, .into = into, .busy = busy,

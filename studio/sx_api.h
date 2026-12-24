@@ -93,6 +93,8 @@ typedef struct {
     const char *name, *version, *about;         /* about: for the game picker, at most 38 letters */
     int  cover;                                 /* the picker's picture: 0 = the title screen, else this many frames into the
                                                  * first stress scene */
+    int  (*settling)(void);                     /* 1 while it still draws things for its title, which the app runs through at
+                                                 * full speed when it opens the game */
     int  (*meter)(int i, SxMeter *m);           /* the game's own meters, 0 past the last */
     int  (*tex_count)(void);                    /* its pictures */
     int  (*tex_get)(int i, SxTex *t);           /* 0 = no such picture */

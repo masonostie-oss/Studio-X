@@ -136,6 +136,7 @@ int main(int argc, char **argv)
     CHECK(st.tab == TAB_PLAY && st.which == v && st.game);
     if (!st.game) return 1;
     g = st.game;
+    CHECK(!g->info->settling || !g->info->settling());    /* its title is all there at once */
     frames(20);
     CHECK(!g->stats->fatal && !g->stats->unsupported);
     CHECK(g->stats->tex_used > 0 && g->stats->tex_used <= g->stats->tex_max);
