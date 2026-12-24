@@ -1,0 +1,135 @@
+# Studio-X.exe on every push that touches it: the checks, the real DSi program's size (so the Program bar is
+# measured, not guessed), then the Windows build. Download it from the run's page: "Studio-X-windows".
+# Run it by hand (Actions, studio, Run workflow) with another Voxel X branch to look at work in progress.
+name: studio
+on:
+  push:
+    paths: ["studio/**", "ow-core/**", ".github/workflows/studio.yml"]
+  workflow_dispatch:
+    inputs:
+      voxel_ref: {type: string, required: false, default: "main", description: "Voxel-X branch, tag or commit to open"}
+permissions:
+  contents: read
+env:
+  VOXEL_REF: ${{ inputs.voxel_ref || 'main' }}
+  # the older versions it opens beside the newest, for the before and after
+  VOXEL_1_1: 7c7dd070078740f95cdb9a04e668deeaf595cc51
+  VOXEL_1_0: v1.0
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: {repository: masonostie-oss/Voxel-X, ref: "${{ env.VOXEL_REF }}", path: voxel-new}
+      - uses: actions/checkout@v4
+        with: {repository: masonostie-oss/Voxel-X, ref: "${{ env.VOXEL_1_1 }}", path: voxel-1.1}
+      - uses: actions/checkout@v4
+        with: {repository: masonostie-oss/Voxel-X, ref: "${{ env.VOXEL_1_0 }}", path: voxel-1.0}
+      - uses: actions/checkout@v4
+        with: {repository: masonostie-oss/Unit-X, ref: main, path: unit-x}
+      - run: sudo apt-get update && sudo apt-get install -y gcc-multilib imagemagick
+      - name: make test and pictures of the screens
+        run: |
+          LIBS="voxel-new=voxel_x:../voxel-new voxel-1.1=voxel_x:../voxel-1.1 ironfall=ironfall:../unit-x"
+          make -C studio -j4 test LIBS="$LIBS"
+          make -C studio shots LIBS="$LIBS"
+          cd studio/build/shots && for f in *.ppm; do convert "$f" "${f%.ppm}.png"; done
+      - name: the oldest version plays too
+        run: |
+          rm -f studio/build/host/*.so
+          make -C studio -j4 host-voxel-1.0 LIBS="voxel-1.0=voxel_x:../voxel-1.0"
+          studio/build/test_studio studio/build/host - "Voxel X"
+      - uses: actions/upload-artifact@v4
+        with: {name: studio-pictures, path: studio/build/shots/*.png}
+
+  # what each game's real DSi program takes, and the list of libraries to build with it
+  dsi-size:
+    runs-on: ubuntu-latest
+    outputs: {libs: "${{ steps.size.outputs.libs }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: {repository: masonostie-oss/Voxel-X, ref: "${{ env.VOXEL_REF }}", path: voxel-new}
+      - uses: actions/checkout@v4
+        with: {repository: masonostie-oss/Voxel-X, ref: "${{ env.VOXEL_1_1 }}", path: voxel-1.1}
+      - uses: actions/checkout@v4
+        with: {repository: masonostie-oss/Voxel-X, ref: "${{ env.VOXEL_1_0 }}", path: voxel-1.0}
+      - uses: actions/checkout@v4
+        with: {repository: masonostie-oss/Unit-X, ref: main, path: unit-x}
+      - name: build the games for the DSi
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work skylyrac/blocksds:slim-v2.0.2 sh -c '
+            set -e
+            B=/opt/wonderful/thirdparty/blocksds/core
+            TC=/opt/wonderful/toolchain/gcc-arm-none-eabi/bin/arm-none-eabi-
+            A7=$(ls $B/sys/arm7/main_core/arm7_minimal.elf $B/sys/default_arm7/arm7.elf 2>/dev/null | head -n 1)
+            for d in voxel-new voxel-1.1 voxel-1.0 unit-x; do
+              make -s -j4 -C $d -f Makefile.ds BLOCKSDS=$B PREFIX=$TC ARM7ELF=$A7
+              ${TC}nm $d/build/ds/*.elf | grep " __end__$" > $d/build/end.txt
+              ${TC}size $d/build/ds/*.elf
+            done'
+      - name: the programs' sizes
+        id: size
+        run: |
+          libs=""
+          for d in voxel-new voxel-1.1 voxel-1.0 unit-x; do
+            bytes=$((16#$(cut -d" " -f1 $d/build/end.txt) - 0x02000000))
+            if [ $d = unit-x ]; then name=ironfall; game=ironfall
+            else game=voxel_x; name=voxel-x-$(sed -n 's/^.define VERSION "\(.*\)"/\1/p' $d/app/app.c); fi
+            echo "$name on the DSi: $bytes bytes, $((bytes * 100 / 3670016))% of what a program may take"
+            [ "$bytes" -gt 10000 ]
+            libs="$libs $name=$game:../$d:$bytes"
+          done
+          echo "libs=$libs" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: [tests, dsi-size]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: {repository: masonostie-oss/Voxel-X, ref: "${{ env.VOXEL_REF }}", path: voxel-new}
+      - uses: actions/checkout@v4
+        with: {repository: masonostie-oss/Voxel-X, ref: "${{ env.VOXEL_1_1 }}", path: voxel-1.1}
+      - uses: actions/checkout@v4
+        with: {repository: masonostie-oss/Voxel-X, ref: "${{ env.VOXEL_1_0 }}", path: voxel-1.0}
+      - uses: actions/checkout@v4
+        with: {repository: masonostie-oss/Unit-X, ref: main, path: unit-x}
+      - run: sudo apt-get update && sudo apt-get install -y mingw-w64
+      - name: make windows
+        run: make -C studio -j4 windows LIBS="${{ needs.dsi-size.outputs.libs }}"
+      - name: gather
+        run: |
+          mkdir -p out/games out/sd
+          cp studio/build/Studio-X.exe out/
+          cp studio/build/games/*.dll out/games/
+          cp studio/README.txt out/
+          echo "Copy a DSi voxel-x folder here to open its worlds (work on a copy)." > out/sd/README.txt
+          ls -l out/games
+      - uses: actions/upload-artifact@v4
+        with: {name: Studio-X-windows, path: out}
+
+  runs-on-windows:
+    needs: windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: Studio-X-windows, path: app}
+      - name: open it on a real Windows
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath app/Studio-X.exe -ArgumentList "--check" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "Studio-X.exe did not finish" }
+          "exit code: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { exit 1 }
+          Add-Type -AssemblyName System.Drawing
+          $b = [System.Drawing.Bitmap]::FromFile((Resolve-Path app/check.bmp))
+          $seen = @{}
+          for ($y = 0; $y -lt $b.Height; $y += 4) { for ($x = 0; $x -lt $b.Width; $x += 4) { $seen[$b.GetPixel($x, $y).ToArgb()] = 1 } }
+          "window $($b.Width) x $($b.Height), $($seen.Count) colours"
+          $b.Save((Join-Path $PWD "check.png"))
+          if ($seen.Count -lt 20) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: studio-on-windows, path: check.png, if-no-files-found: ignore}
