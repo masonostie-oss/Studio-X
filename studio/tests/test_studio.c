@@ -146,6 +146,9 @@ int main(int argc, char **argv)
     in.dx = 1; frames(1); in.dx = 0;
     CHECK(st.sel == 1);
     st.show16 = 1;
+    for (n = i = 0; i < st.ntex; i++) { n += st.tex[i].changed > 0; if (st.tex[i].changed > st.tex[st.sel].changed) st.sel = i; }
+    printf("16 colours would change %d of %d pictures, %s the most (%d of 256 pixels); %u KB now, %u KB then\n", n, st.ntex,
+           st.tex[st.sel].t.name, st.tex[st.sel].changed, (unsigned)(st.dsi_total / 1024), (unsigned)(st.dsi16_total / 1024));
     frames(1);
     shot("5-textures-16");
     CHECK(st.dsi16_total < st.dsi_total);

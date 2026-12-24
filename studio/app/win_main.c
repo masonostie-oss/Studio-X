@@ -6,6 +6,7 @@
 #include <GL/gl.h>
 #include <direct.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* Game code writes to the DSi's registers at their real address, 0x04000000. The exe is linked to sit at 0x03C00000 and
@@ -188,6 +189,16 @@ static int self_check(void)
     place(&scale, &left, &topy);
     show(scale, left, topy);
     if (!save_window("check.bmp")) return 4;
+    if (scale >= 1) {                             /* and the window shows the canvas, pixel for pixel */
+        int x, y, bad = 0;
+        for (y = 4; y < STUDIO_H; y += 9) for (x = 4; x < STUDIO_W; x += 9) {
+            uint8_t p[4];
+            uint16_t v = px[y * STUDIO_W + x];
+            glReadPixels(left + (int)(x * scale), win.h - 1 - topy - (int)(y * scale), 1, 1, GL_RGB, GL_UNSIGNED_BYTE, p);
+            bad += abs(p[0] - (v & 31) * 255 / 31) > 8 || abs(p[1] - (v >> 5 & 31) * 255 / 31) > 8 || abs(p[2] - (v >> 10 & 31) * 255 / 31) > 8;
+        }
+        if (bad) return 5;
+    }
     close_game();
     return 0;
 }

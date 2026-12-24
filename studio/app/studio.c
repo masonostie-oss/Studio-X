@@ -278,7 +278,7 @@ static void textures(Studio *s, const StudioInput *in, OwCanvas *c)
     if (s->scroll > rows - GRID_ROWS) s->scroll = rows - GRID_ROWS;
     if (s->scroll < 0) s->scroll = 0;
 
-    snprintf(b, sizeof(b), "%d pictures. A dot means 16 colours would change it.", s->ntex);
+    snprintf(b, sizeof(b), "%d. A dot: 16 colours would change it. Scroll down.", s->ntex);
     plain(c, GRID_X, TOP_Y + 5, b, DIM);
     ow_fill(c, GRID_X - 2, GRID_Y - 2, GRID_COLS * CELL + 4, GRID_ROWS * CELL + 4, PANEL);
     for (i = s->scroll * GRID_COLS; i < s->ntex && i < (s->scroll + GRID_ROWS) * GRID_COLS; i++) {
