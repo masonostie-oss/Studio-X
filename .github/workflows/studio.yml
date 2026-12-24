@@ -1,0 +1,97 @@
+# Studio-X.exe on every push that touches it: the checks, the real DSi program's size (so the Program bar is
+# measured, not guessed), then the Windows build. Download it from the run's page: "Studio-X-windows".
+# Run it by hand (Actions, studio, Run workflow) with another Voxel X branch to look at work in progress.
+name: studio
+on:
+  push:
+    paths: ["studio/**", "ow-core/**", ".github/workflows/studio.yml"]
+  workflow_dispatch:
+    inputs:
+      voxel_ref: {type: string, required: false, default: "main", description: "Voxel-X branch, tag or commit to open"}
+permissions:
+  contents: read
+env:
+  VOXEL_REF: ${{ inputs.voxel_ref || 'main' }}
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: {repository: masonostie-oss/Voxel-X, ref: "${{ env.VOXEL_REF }}", path: voxel-x}
+      - run: sudo apt-get update && sudo apt-get install -y gcc-multilib imagemagick
+      - name: make test and pictures of the screens
+        run: |
+          make -C studio -j4 test VOXEL=../voxel-x
+          make -C studio shots VOXEL=../voxel-x
+          cd studio/build/shots && for f in *.ppm; do convert "$f" "${f%.ppm}.png"; done
+      - uses: actions/upload-artifact@v4
+        with: {name: studio-pictures, path: studio/build/shots/*.png}
+
+  dsi-size:
+    runs-on: ubuntu-latest
+    outputs: {bytes: "${{ steps.size.outputs.bytes }}"}
+    steps:
+      - uses: actions/checkout@v4
+        with: {repository: masonostie-oss/Voxel-X, ref: "${{ env.VOXEL_REF }}"}
+      - name: build Voxel X for the DSi
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work skylyrac/blocksds:slim-v2.0.2 sh -c '
+            set -e
+            B=/opt/wonderful/thirdparty/blocksds/core
+            TC=/opt/wonderful/toolchain/gcc-arm-none-eabi/bin/arm-none-eabi-
+            A7=$(ls $B/sys/arm7/main_core/arm7_minimal.elf $B/sys/default_arm7/arm7.elf 2>/dev/null | head -n 1)
+            make -s -f Makefile.ds BLOCKSDS=$B PREFIX=$TC ARM7ELF=$A7
+            ${TC}nm build/ds/Voxel-X.elf | grep " __end__$" > build/end.txt
+            ${TC}size build/ds/Voxel-X.elf'
+      - name: the program's size
+        id: size
+        run: |
+          end=$(cut -d" " -f1 build/end.txt)
+          bytes=$((16#$end - 0x02000000))
+          echo "Voxel X on the DSi: $bytes bytes"
+          [ "$bytes" -gt 1000000 ] && echo "bytes=$bytes" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: [tests, dsi-size]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: {repository: masonostie-oss/Voxel-X, ref: "${{ env.VOXEL_REF }}", path: voxel-x}
+      - run: sudo apt-get update && sudo apt-get install -y mingw-w64
+      - name: make windows
+        run: make -C studio -j4 windows VOXEL=../voxel-x DSI_PROG=${{ needs.dsi-size.outputs.bytes }}
+      - name: gather
+        run: |
+          mkdir -p out/games out/sd
+          cp studio/build/Studio-X.exe out/
+          cp studio/build/games/voxel-x.dll out/games/
+          cp studio/README.txt out/
+          echo "Copy a DSi voxel-x folder here to open its worlds (work on a copy)." > out/sd/README.txt
+      - uses: actions/upload-artifact@v4
+        with: {name: Studio-X-windows, path: out}
+
+  runs-on-windows:
+    needs: windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: Studio-X-windows, path: app}
+      - name: open it on a real Windows
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath app/Studio-X.exe -ArgumentList "--check" -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "Studio-X.exe did not finish" }
+          "exit code: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { exit 1 }
+          Add-Type -AssemblyName System.Drawing
+          $b = [System.Drawing.Bitmap]::FromFile((Resolve-Path app/check.bmp))
+          $seen = @{}
+          for ($y = 0; $y -lt $b.Height; $y += 4) { for ($x = 0; $x -lt $b.Width; $x += 4) { $seen[$b.GetPixel($x, $y).ToArgb()] = 1 } }
+          "window $($b.Width) x $($b.Height), $($seen.Count) colours"
+          $b.Save((Join-Path $PWD "check.png"))
+          if ($seen.Count -lt 20) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: studio-on-windows, path: check.png, if-no-files-found: ignore}
