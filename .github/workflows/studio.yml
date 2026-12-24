@@ -13,7 +13,7 @@ permissions:
 env:
   VOXEL_REF: ${{ inputs.voxel_ref || 'main' }}
   # the older versions it opens beside the newest, for the before and after
-  VOXEL_1_1: 7c7dd07
+  VOXEL_1_1: 7c7dd070078740f95cdb9a04e668deeaf595cc51
   VOXEL_1_0: v1.0
 jobs:
   tests:

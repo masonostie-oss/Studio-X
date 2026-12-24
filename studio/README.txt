@@ -31,7 +31,8 @@ CONTROLS
 PICTURES AND CLIPS
   They go in the "captures" folder, at twice the DSi's size: both screens one over
   the other, side by side, or the top one alone. Clips are .avi files with sound,
-  which video editors open. They are big, about 100 MB for a few minutes.
+  which video editors open. They are big, up to about 350 MB a minute with both
+  screens, and a clip ends by itself at about 5 minutes.
 
 YOUR WORLDS
   The "sd" folder stands in for the DSi's SD card. To open a DSi world here, copy
