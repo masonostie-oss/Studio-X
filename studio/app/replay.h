@@ -52,6 +52,7 @@ typedef struct {
     Replay r;
     uint32_t (*us)(void);
     const Numbers *nums;                      /* the player's changed numbers go into every piece; NULL: none */
+    int cuts, hold;                           /* pieces begun so far; hold: none is ended unless it has to be (the PC version follows it) */
 } Tape;
 void tape_open(Tape *t, const SxGame *g, uint32_t (*us)(void));    /* another game, or a fresh start; g NULL: none */
 void tape_frame(Tape *t);                     /* after each of the game's frames */
@@ -79,6 +80,7 @@ typedef struct {
 void player_start(Player *q, const SxGame *g, const char *card, const Replay *r, const Numbers *mine);
 int  player_enter(Player *q);                 /* a frame of getting in: 1 = there, 0 = not yet, -1 = it can't, with why */
 int  player_piece(Player *q, int piece);      /* loads a piece and its world: 1, or 0 with why */
+int  player_world(Player *q, const char *dir);           /* its world, from a copy at dir that it may write in, for the piece in q->p: 1, or 0 with why */
 int  player_step(Player *q, int step);        /* plays a step now: 1, or 0: the game never took it, or it stopped (why) */
 int  player_waits(const Player *q, int step);    /* 1: a number changes right before this step */
 void player_numbers(Player *q, int step);     /* sets those due by it */

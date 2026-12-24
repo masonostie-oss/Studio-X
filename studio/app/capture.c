@@ -91,16 +91,14 @@ static int chunk(FILE *f, const char *kind, const uint8_t *p, size_t n)
     be32(b, c);
     return fwrite(b, 1, 4, f) == 4;
 }
-int cap_picture(const char *path, const uint16_t *top, const uint16_t *bottom, int layout)
+int cap_piece(const char *path, const uint16_t *px, int stride, int w, int h)
 {
-    int w, h, x, y, ok = 0;
+    int x, y, ok = 0;
     size_t row, n, i;
     uint8_t *raw, head[13], tail[4];
     uint32_t a = 1, b = 0;
     Out o;
     FILE *f;
-    size_of(layout, &w, &h);
-    lay_out(top, bottom, layout);
     row = (size_t)w * 2 * 3 + 1;
     n = row * (size_t)h * 2;
     if (!(raw = (uint8_t *)malloc(n))) return 0;
@@ -108,7 +106,7 @@ int cap_picture(const char *path, const uint16_t *top, const uint16_t *bottom, i
         uint8_t *q = raw + row * (size_t)y;
         *q++ = 0;
         for (x = 0; x < w * 2; x++, q += 3) {
-            uint16_t v = src[y / 2 * w + x / 2];
+            uint16_t v = px[y / 2 * stride + x / 2];
             q[0] = (uint8_t)up8(v & 31); q[1] = (uint8_t)up8(v >> 5 & 31); q[2] = (uint8_t)up8(v >> 10 & 31);
         }
     }
@@ -143,6 +141,13 @@ int cap_picture(const char *path, const uint16_t *top, const uint16_t *bottom, i
     free(o.p);
     free(raw);
     return ok;
+}
+int cap_picture(const char *path, const uint16_t *top, const uint16_t *bottom, int layout)
+{
+    int w, h;
+    size_of(layout, &w, &h);
+    lay_out(top, bottom, layout);
+    return cap_piece(path, src, w, w, h);
 }
 
 /* ---------------------------------------------------------------- JPEG: baseline 4:2:0. The picture is doubled, so one

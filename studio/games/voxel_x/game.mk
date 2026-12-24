@@ -9,3 +9,8 @@ FRONT        := $(SRC)/plat/ds/main.c
 # the tick goes through game.c too, for replays
 TICK_FLAGS   := -Dsim_step=sx_voxel_step
 TICK         := $(SRC)/core/stats.c
+# the PC version, next to it: its own front end and settings, as in its Makefile, where its card is told to it by game.c
+PC_FRONT     := $(wildcard $(SRC)/plat/win/main.c)
+PC_SRC       := $(if $(PC_FRONT),$(filter-out $(SRC)/plat/%,$(GAME_SRC)) $(PC_FRONT))
+PC_FLAGS     := -std=gnu99 -DNUMBERS_LIVE -DSX_PC
+PC_FRONT_FLAGS := -Dapp_scene=sx_voxel_scene -Dapp_init=sx_voxel_init

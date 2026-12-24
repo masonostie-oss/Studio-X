@@ -35,6 +35,14 @@ creatures, blocks, items and recipes as tables to sort, search and change, all w
 text file with each change in words and in the game's own values. Replays keep the numbers they were played with, and can be
 checked with yours to see what they do.
 
+Version 4 looks closer:
+
+- **PC + DSi:** the game's PC version beside the DSi one, in the same world. You play the DSi side and the PC follows every
+  move; a light stays green while the two worlds match. Menus are clicked through on each side by itself. A replay can be
+  checked on, and watched beside, the PC version too.
+- **Creatures:** every creature the game has, turning on a stage, in each of its poses, as the DSi or the PC shows it. Next
+  to it its size beside you, and what one costs the DSi. New creatures show up by themselves.
+
 **How it works:** each game is a library in the `games` folder, built from the game's own DSi front end
 (`plat/ds/main.c`) and core, unchanged. In place of libnds it is compiled against `studio/nds`, a small stand-in DSi: the
 3D hardware's matrices, culling, clipping and limits, texture memory by bank, screens, buttons, stylus, sound, timers and
@@ -50,13 +58,22 @@ kept for the bug button, which saves the game every half minute.
 copy built for Studio-X makes them variables, so nothing ships in the game. The game's `game.c` gives them out as `SxTable`s:
 rows, columns, lowest, highest, unit. The app knows what is normal by reading them all when the game opens.
 
+**The PC version, inside:** the game's own `plat/win/main.c`, unchanged, compiled against `studio/pc`: a stand-in window,
+clock, sound and OpenGL 1.1 that draws in memory. It joins from the save the replay recorder has just made and is handed
+the same ticks, live, so it is a replay that never lags. The facts replays compare are compared here once a second.
+
+**Creatures, inside:** the game's `game.c` puts one creature on a small lawn in a copy that gets no ticks, so nothing moves but
+what a pose moves. The cost is the DSi's own count with it there, minus the count without, from eight sides, the most of them.
+
 **Build it:** `make -C studio windows LIBS="voxel-x=voxel_x:/path/to/Voxel-X ironfall=ironfall:/path/to/Unit-X"` (MinGW),
 and `test` in place of `windows` for the checks. List a game more than once, from different checkouts, to compare versions.
 `studio/build/test_studio studio/build/host - "Voxel X"` prints the stress test's numbers as text, without a window. `studio/build/test_play studio/build/host replay BUG.zip` plays
 a bug's file (or a replay's folder) on every version there and says what differs, and with `VERSION changes.txt` after it, what a saved list of numbers does to it; `... scenes` checks every ready scene.
-`studio/build/test_numbers studio/build/host list` prints every number there is.
+`studio/build/test_numbers studio/build/host list` prints every number there is. `studio/build/test_pair studio/build/host` plays every ready
+scene on DSi and PC side by side and prints what each creature costs.
 
 **Add a game:** a folder in `studio/games` with a `game.mk` (which files its DSi version is made of) and a `game.c` that
 fills in an `SxGameInfo`: its name, and as much as it has of its own meters, pictures, heavy scenes, saved worlds, replays,
-scenes to jump to and numbers to change. Tabs it has nothing for say so. Nothing in the app knows any one game. If the game uses a part of libnds that isn't in
+scenes to jump to, numbers to change and creatures to look at. If its `game.mk` also names a `PC_FRONT` and `PC_SRC`, its PC
+version is built next to it as `<name>-pc`. Tabs it has nothing for say so. Nothing in the app knows any one game. If the game uses a part of libnds that isn't in
 `studio/nds` yet, the build names it.

@@ -9,6 +9,9 @@ extern const char *const CAP_LAYOUT_NAME[CAP_LAYOUTS];
 
 int  cap_picture(const char *path, const uint16_t *top, const uint16_t *bottom, int layout);    /* 1 = written */
 
+/* w x h pixels (RGB555) out of a picture with stride of them a row, twice their size */
+int  cap_piece(const char *path, const uint16_t *px, int stride, int w, int h);
+
 typedef struct Clip Clip;
 Clip *clip_start(const char *path, int layout, int sound_rate);   /* NULL if the file can't be made */
 /* one frame and the sound that goes with it. 0 = the clip is full (about 1.9 GB) or the disk is; end it */

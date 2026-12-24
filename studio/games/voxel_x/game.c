@@ -29,8 +29,23 @@ void sx_voxel_scene(Scene *s)
     app_scene(s);
     if (s->w) world = s->w;
     in_game = s->draw3d;
+#ifdef SX_PC
+    in_game = in_game && s->w->save;          /* the scene behind its menus is a world too, never a saved one */
+#endif
     if (in_game && world->save && !app_save) { app_save = world->save; app_leaving = world->checkpoint; }
 }
+
+#ifdef SX_PC
+/* its PC version keeps its worlds next to the .exe: here that is its own scratch card */
+void sx_voxel_init(const Platform *p);
+void sx_voxel_init(const Platform *p)
+{
+    Platform q = *p;
+    snprintf(q.data_dir, sizeof(q.data_dir), "%svoxel-x", sx_card);
+    MAKE_DIR(q.data_dir);
+    app_init(&q);
+}
+#endif
 
 static int meter(int i, SxMeter *m)
 {
@@ -74,8 +89,12 @@ static int tex_get(int i, SxTex *t)
         item_icon((item_t)(I_STICK + i - T_COUNT), t->pc);
     }
     /* gfx_setup makes the block textures first and the item pictures next, so texture names run in the same order */
+#ifdef SX_PC
+    (void)w; (void)h;
+#else
     t->has_dsi = sx_gx_texture(i + 1, SX_TEX_SIDE, t->dsi, &w, &h, &t->dsi_bytes, &t->dsi_pal_bytes, &t->dsi_format)
                  && w == t->w && h == t->h;
+#endif
     return 1;
 }
 
@@ -102,6 +121,18 @@ static void stand(Sim *s, fx32 x, fx32 y, fx32 z)
 
 /* from the title into any world, with the buttons, in a fixed shuffle, so a new menu layout doesn't matter; then the
  * world is made over from one seed, so every version is tested on the same land */
+#ifdef SX_PC
+/* the PC's menus by the mouse: Play, Create a world, then Create world at the bottom right; or Create where 1.1 has it */
+static int into(int frame, SxInput *in)
+{
+    static const int16_t AT[][2] = { { 256, 158 }, { 130, 66 }, { 470, 352 }, { 256, 158 }, { 256, 295 } };
+    const int16_t *p = AT[frame / 16 % 5];
+    if (in_game && world) return 0;
+    in->touch_x = p[0]; in->touch_y = p[1];
+    if (frame % 16 >= 6 && frame % 16 < 9) in->keys = SX_TOUCH;
+    return 1;
+}
+#else
 static int into(int frame, SxInput *in)
 {
     static uint32_t r;
@@ -114,6 +145,7 @@ static int into(int frame, SxInput *in)
     if (++t > downs * 5 + 16) t = 0;
     return 1;
 }
+#endif
 static int enter(int frame, SxInput *in)
 {
     static int ready;
@@ -346,6 +378,12 @@ static void look(int32_t v[SX_FACTS])
     v[F_WEATHER] = s->raining + s->thundering;
 }
 
+static void eye(int32_t v[2], int set)
+{
+    Sim *s = app_sim();
+    if (set) { s->pl.yaw = (uint16_t)v[0]; s->pl.pitch = (int16_t)v[1]; }
+    else { v[0] = s->pl.yaw; v[1] = s->pl.pitch; }
+}
 static int busy(void)
 {
     const Sim *s = app_sim();
@@ -655,6 +693,128 @@ static int place_right(const int *pick, char *why, int n)
     return !bad;
 }
 
+/* ---------------------------------------------------------------- the creature viewer: a small lawn high in the sky at noon, one
+ * creature on it, and the player's eye in front. Nothing ticks, as no steps are given */
+enum { AS_IS, HURT, WALKING, SADDLED, SHORN, DYED, FUSE, CHARGED, BURNING, TAME, SITTING, SIZE1, SIZE2, SIZE4, CHEST, FURNACE, LIT };
+static const char *const DO_ALL[] = { "Standing", "Hurt", "Moving", NULL }, *const DO_PIG[] = { "Standing", "Hurt", "Moving", "Saddled", NULL },
+    *const DO_SHEEP[] = { "Standing", "Hurt", "Moving", "Shorn", "Dyed", NULL }, *const DO_CREEPER[] = { "Standing", "Hurt", "Moving", "About to blow", "Charged", NULL },
+    *const DO_BURNS[] = { "Standing", "Hurt", "Moving", "Burning", NULL }, *const DO_WOLF[] = { "Standing", "Hurt", "Moving", "Tame", "Sitting", NULL },
+    *const DO_SLIME[] = { "Big", "Middle", "Small", "Hurt", "Moving", NULL }, *const DO_BOAT[] = { "Empty", "Moving", NULL },
+    *const DO_CART[] = { "Empty", "Moving", "Chest", "Furnace", "Furnace, lit", NULL };
+static const uint8_t IS_ALL[] = { AS_IS, HURT, WALKING }, IS_PIG[] = { AS_IS, HURT, WALKING, SADDLED }, IS_SHEEP[] = { AS_IS, HURT, WALKING, SHORN, DYED },
+    IS_CREEPER[] = { AS_IS, HURT, WALKING, FUSE, CHARGED }, IS_BURNS[] = { AS_IS, HURT, WALKING, BURNING }, IS_WOLF[] = { AS_IS, HURT, WALKING, TAME, SITTING },
+    IS_SLIME[] = { SIZE4, SIZE2, SIZE1, HURT, WALKING }, IS_BOAT[] = { AS_IS, WALKING }, IS_CART[] = { AS_IS, WALKING, CHEST, FURNACE, LIT };
+static const char *const *poses(int kind, const uint8_t **is)
+{
+#define DO(k) do { *is = IS_##k; return DO_##k; } while (0)
+    switch (kind) {
+    case MOB_PIG: DO(PIG);
+    case MOB_SHEEP: DO(SHEEP);
+    case MOB_CREEPER: DO(CREEPER);
+    case MOB_ZOMBIE: case MOB_SKELETON: DO(BURNS);
+    case MOB_WOLF: DO(WOLF);
+    case MOB_SLIME: DO(SLIME);
+    case MOB_BOAT: DO(BOAT);
+    case MOB_MINECART: DO(CART);
+    default: DO(ALL);
+    }
+#undef DO
+}
+static void posed(Mob *m, int kind, int pose, int frame)
+{
+    const uint8_t *is;
+    const char *const *name = poses(kind, &is);
+    int n = 0, p;
+    while (name[n]) n++;
+    p = is[pose >= 0 && pose < n ? pose : 0];
+    memset(m, 0, sizeof(*m));
+    m->kind = (uint8_t)kind;
+    m->health = 10;
+    if (kind == MOB_SLIME) m->size = (uint8_t)(p == SIZE1 ? 1 : p == SIZE2 ? 2 : 4);
+    switch (p) {
+    case HURT: m->hurt = 5; break;
+    case SADDLED: m->extra = MX_SADDLE; break;
+    case SHORN: m->flags = MF_SHEARED; break;
+    case DYED: m->extra = (uint8_t)((frame / 40 & 15) << 4); break;      /* each colour in turn */
+    case FUSE: m->fuse = (uint8_t)(frame / 3 % 30 + 1); break;
+    case CHARGED: m->extra = MX_CHARGED; break;
+    case BURNING: m->flags = MF_BURNING; break;
+    case TAME: m->flags = MF_TAMED; break;
+    case SITTING: m->flags = MF_TAMED | MF_SIT; break;
+    case CHEST: m->extra = CART_STORAGE << 4; break;
+    case FURNACE: case LIT: m->extra = CART_POWERED << 4; m->timer = p == LIT ? 100 : 0; break;
+    default: break;
+    }
+}
+static int creature(int i, SxCreature *c)
+{
+    const MobBox *b;
+    const uint8_t *is;
+    Mob m;
+    int n, k, scale, wide = 0, tall = 0, low = 0;
+    if (i < 0 || i >= MOB_KINDS) return 0;
+    posed(&m, i, 0, 0);
+    n = mob_model(&m, &b, &scale);
+    for (k = 0; k < n; k++) {
+        int x = b[k].x1 > -b[k].x0 ? b[k].x1 : -b[k].x0, z = b[k].z1 > -b[k].z0 ? b[k].z1 : -b[k].z0;
+        if (x * 2 > wide) wide = x * 2;
+        if (z * 2 > wide) wide = z * 2;
+        if (b[k].y1 > tall) tall = b[k].y1;
+        if (b[k].y0 < low) low = b[k].y0;
+    }
+    c->name = mob_name(i);
+    c->wide = wide * scale * 256;
+    c->tall = (tall - low) * scale * 256;
+    c->most = IS_VEHICLE(i) ? VEHICLE_MAX : CREATURE_MAX;
+    c->pose = poses(i, &is);
+    return 1;
+}
+#define LAWN 118
+static int show(int i, int pose, int32_t turn, int32_t away, int frame, SxInput *in)
+{
+    static int ready;
+    const uint8_t *is;
+    Sim *s = app_sim();
+    SxCreature c;
+    fx32 cx = FXI(8) + 2048, cz = FXI(8) + 2048, mid;
+    int x, z;
+    if (!frame) ready = 0;
+    if (!ready) {
+        if (into(frame, in)) return 1;
+        world_set_center(world, 0, 0);
+        while (world_stream(world, 1)) ;
+        for (z = 3; z <= 13; z++) for (x = 3; x <= 13; x++) world_set(world, x, LAWN - 1, z, B_GRASS);
+        s->creative = 1;                                  /* no hearts over it */
+        ready = 1;
+    }
+    s->time = 6000;
+    s->raining = s->thundering = 0;
+    memset(s->mob, 0, sizeof(s->mob));
+    memset(s->drop, 0, sizeof(s->drop));
+    memset(s->arrow, 0, sizeof(s->arrow));
+    if (!creature(i < -1 ? -2 - i : i, &c)) return 0;
+    if (i >= 0) {
+        Mob *m = &s->mob[0];
+        posed(m, i, pose, frame);
+        poses(i, &is);
+        m->b.x = cx; m->b.y = FXI(LAWN); m->b.z = cz;
+        m->b.yaw = (uint16_t)turn;
+        if (is[pose < 0 ? 0 : pose] == WALKING) {         /* round a small circle, facing the way it goes */
+            uint16_t a = (uint16_t)(frame * 220);
+            m->b.x += fx_cos(a) * 5 / 4; m->b.z += fx_sin(a) * 5 / 4;
+            m->b.yaw = yaw_toward(-fx_sin(a), fx_cos(a));
+        }
+    }
+    mid = c.tall / 2;
+    s->pl.flying = 1;
+    s->pl.vx = s->pl.vy = s->pl.vz = 0;
+    s->pl.x = cx; s->pl.z = cz - away;
+    s->pl.y = FXI(LAWN) + mid + away / 12 - EYE_H;
+    s->pl.yaw = 0;
+    s->pl.pitch = -860;                                   /* down a twelfth */
+    return 0;
+}
+
 /* ---------------------------------------------------------------- numbers to change while it runs
  * core/numbers.h lists the single ones and the creatures (from after 1.2.5; lib.mk's NUMBERS_LIVE makes them variables, which
  * live here). Blocks, items and recipes are the game's own tables */
@@ -913,5 +1073,5 @@ const SxGameInfo sx_info = {
     .meter = meter, .tex_count = tex_count, .tex_get = tex_get, .scene_names = SCENES, .scene = scene,
     .world_list = world_list, .world_open = world_open, .world_tile = world_tile, .world_close = world_close,
     .step_bytes = STEP, .steps_a_second = 20, .facts = FACTS, .look = look, .run = run, .into = into, .busy = busy,
-    .save_now = save_now, .start_from = start_from, .choices = choices, .place = place, .place_right = place_right, .ready = READY, .tables = TABLES
+    .save_now = save_now, .start_from = start_from, .choices = choices, .place = place, .place_right = place_right, .ready = READY, .tables = TABLES, .creature = creature, .show = show, .eye = eye
 };

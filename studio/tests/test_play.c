@@ -18,25 +18,28 @@ static int play_replay(const char *from, const char *version, const char *change
     static Check k;
     char dir[96] = REPLAY_DIR "/given", b[128];
     const char *why = "";
-    int i, j, bad = 0, played = 0;
+    int i, j, l, bad = 0, played = 0;
     fs_make(REPLAY_DIR);
     if (fs_is_dir(from)) { if (!fs_copy_tree(from, dir, 0xFFFFFFFFu)) dir[0] = 0; }
     else if (!bug_unpack(from, dir, sizeof(dir))) dir[0] = 0;
     if (!dir[0] || !replay_read(&r, dir)) { printf("there is no replay in %s\n", from); return 2; }
     printf("%s\n%s %s, %s, %d:%02d in %d part(s), compared with %s\n", r.name, r.game, r.version, r.date, r.seconds / 60, r.seconds % 60, r.pieces, r.base);
     if (r.note[0]) printf("note: %s\n", r.note);
-    for (i = 0; i < host.n; i++) {
+    for (l = 0; l < host.n * 2; l++) {                    /* the DSi version, then the PC's */
+        const char *pc = l & 1 ? " on PC" : "";
+        i = l / 2;
         if (strcmp(host.g[i].name, r.game) || (version && strcmp(host.g[i].version, version))) continue;
-        if (!open_slot(i, 1, &why)) { printf("%s would not open: %s\n", host.g[i].version, why); return 2; }
+        if ((l & 1) && !studio_file(&host, i + PC_SIDE)) continue;
+        if (!open_slot(l & 1 ? i + PC_SIDE : i, 1, &why)) { printf("%s%s would not open: %s\n", host.g[i].version, pc, why); return 2; }
         if (changes) {                                    /* what a saved list of numbers does to it */
-            const SxGame *g = open_slot(i, 2, &why);
+            const SxGame *g = open_slot(l & 1 ? i + PC_SIDE : i, 2, &why);
             if (!g || !numbers_open(&mine, g) || numbers_read(&mine, changes, &missing, which) < 0) { printf("%s can't take those numbers\n", host.g[i].version); return 2; }
             printf("\nwith %d changed numbers, %d not in this version", mine.changed, missing);
         }
         check_start(&k, run[1], SD[1], &r, changes ? &mine : NULL);
         while (!k.state) check_work(&k, micro, 1000000);
         check_line(&k, b, sizeof(b));
-        printf("\n%s: %s\n", host.g[i].version, b);
+        printf("\n%s%s: %s\n", host.g[i].version, pc, b);
         if (k.state == CHECK_BROKE || k.state == CHECK_CANT) printf("  %s\n", k.q.why);
         for (j = 0; j < k.nd; j++) { differ_line(&k, j, b, sizeof(b)); printf("  %s\n", b); }
         bad |= k.state != CHECK_SAME;
@@ -306,6 +309,7 @@ int main(int argc, char **argv)
         frames(1);
         snprintf(b, sizeof(b), "r4-on-%s", host.g[i].version);
         shot(b);
+        if (check_row() == CHECK_CANT) { CHECK(i > v && st.check.q.why[0]); continue; }       /* an older version that can't open the newer world, and says so */
         tap(RX + 70, 26 + BODY_H - 34 + 12);
         CHECK(st.watching);
         for (k = 0; k < 3000 && st.watching == 1; k++) frames(1);

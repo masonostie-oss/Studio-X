@@ -19,7 +19,8 @@
 #define STUDIO_HOT  97                /* and red */
 #define GAMES_MAX 24
 #define SCENES_MAX 12
-#define SLOTS 4
+#define SLOTS 5
+#define PC_SIDE 1000                  /* added to a library's number: the game's PC version, the file beside it with -pc in its name */
 
 /* where the two DSi screens sit on the canvas */
 #define SCREEN_X 8
@@ -45,8 +46,8 @@ typedef struct {
     int n;                                    /* game libraries found */
     struct { char file[260]; char name[32], version[20], about[64]; } g[GAMES_MAX];
     /* starts a fresh copy of library i in a slot: 0 the preview, on the player's own sd folder; the others are scratch
-     * copies with scratch SD cards and no randomness: 1 and 2 for tests, 3 the practice world a scene opens in. NULL, with
-     * *why set, if it won't */
+     * copies with scratch SD cards and no randomness: 1 and 2 for tests, 3 the practice world a scene opens in, 4 a PC version
+     * beside the DSi's (i + PC_SIDE). NULL, with *why set, if it won't */
     const SxGame *(*open)(int i, int slot, const char **why);
     const char *card[SLOTS];                  /* the slots' SD card folders, each with its '/' */
     void (*close)(int slot);                  /* the preview's is asked to save first */
@@ -99,7 +100,7 @@ typedef struct {
     uint32_t ns[2048];
 } Run;
 
-enum { TAB_GAMES, TAB_PLAY, TAB_NUMBERS, TAB_SCENES, TAB_REPLAYS, TAB_COMPARE, TAB_STRESS, TAB_TEXTURES, TAB_WORLDS, TAB_COUNT };
+enum { TAB_GAMES, TAB_PLAY, TAB_PAIR, TAB_NUMBERS, TAB_CREATURES, TAB_SCENES, TAB_REPLAYS, TAB_COMPARE, TAB_STRESS, TAB_TEXTURES, TAB_WORLDS, TAB_COUNT };
 
 /* a scene to jump to: a game's choices by name, so a list that grows never spoils it */
 #define PICK_LEN 28
@@ -123,6 +124,34 @@ enum { ASK_NONE, ASK_BUG, ASK_SCENE, ASK_RENAME, ASK_NUMBER };
 #define TILE_CACHE 8192
 typedef struct { int32_t x, z; uint8_t state; uint16_t px[256]; } MapTile;   /* state: 0 empty, else 1 + what world_tile gave */
 
+/* the PC version beside the DSi's (pair.c) */
+#define PAIR_SLOT 4
+typedef struct {
+    int stage, open;
+    Player q;                                 /* the PC side; its piece is the one the tape is recording */
+    int cut, given;                           /* which of the tape's pieces it is in, and how many steps it was handed */
+    int row, differs, what, since;            /* seconds compared; the first thing that was not the same, and when */
+    int flip, press, heavy, slow;
+    uint32_t key;
+    char why[96];
+} Pair;
+
+/* the creature viewer (creatures.c), on scratch copies: g[0] the DSi version, g[1] the PC's */
+#define ZOO_MAX 160
+typedef struct { int polys, verts, empty, empty_verts; } ZooCost;
+typedef struct {
+    int of;                                   /* which + 1 of the game the list is of */
+    const SxGame *g[2];
+    int ready[2], frame[2];
+    int n, sel, scroll, pose, pc;
+    int32_t turn, away;
+    int turning, grabbed, grab_x;
+    int measured, m_frame;                    /* how many costs are known */
+    SxCreature c[ZOO_MAX];
+    ZooCost cost[ZOO_MAX];
+    char why[96];
+} Zoo;
+
 typedef struct {
     StudioHost *host;
     const SxGame *game;                       /* the preview's; NULL: none open */
@@ -131,7 +160,7 @@ typedef struct {
     const SxGame *home;                       /* a scene is open: game is the practice world, and this the player's own, waiting */
     int tab, paused, sound;
     OwUi ui;
-    int touching;                             /* the press began on a bottom screen: 1 the first, 2 the second */
+    int touching;                             /* the press began on a bottom screen: 1 the first, 2 the second; 3: on the PC version, 4: on a creature */
     StudioBar bar[STUDIO_BARS];
     int nbar;
     uint32_t peak[STUDIO_BARS];
@@ -189,7 +218,7 @@ typedef struct {
     const SxGame *place_g;
     /* the replays */
     ReplayRow *replay;
-    int nreplay, replay_sel, replay_scroll, replay_listed, check_on, drop_sure;   /* check_on: the library it checks on */
+    int nreplay, replay_sel, replay_scroll, replay_listed, check_on, check_pc, drop_sure;   /* check_on: the library it checks on; check_pc: on its PC version */
     Check check;                              /* the last one, or the one running */
     int checking, check_row, check_all;       /* a check runs, on this row, and goes on to the next */
     /* a replay being watched, on one or two versions */
@@ -203,14 +232,18 @@ typedef struct {
     int num_row, num_col;                     /* the cell picked */
     char find[24];
     int finding;                              /* the keys go to the search box, not to the game */
+    Pair twin;
+    Zoo zoo;
     int nums_kept;                            /* they are in a file as they are now */
     int16_t num_list[1024];                   /* the rows that show, in order */
     int num_listed;
 } Studio;
-#define STUDIO_PLAYS(s) ((s)->tab == TAB_PLAY || (s)->tab == TAB_NUMBERS)    /* the preview runs */
+#define STUDIO_PLAYS(s) ((s)->tab == TAB_PLAY || (s)->tab == TAB_PAIR || (s)->tab == TAB_NUMBERS)    /* the preview runs */
 
 /* a library found: by name, the newest version of each game first. 0 = no room */
 int  studio_add(StudioHost *h, const char *file, const SxGameInfo *info);
+const char *studio_file(const StudioHost *h, int i);       /* library i's file, or its PC version's for i + PC_SIDE: NULL if there is none */
+int  studio_is_pc(const char *file);                       /* a PC version: found through the DSi's, not a game of its own */
 void studio_init(Studio *s, StudioHost *h);
 void studio_frame(Studio *s, const StudioInput *in, OwCanvas *c);   /* runs what is showing one frame and draws it */
 void studio_quit(Studio *s);                  /* closes everything; the open game saves */
@@ -246,7 +279,15 @@ int  tune_drop(Studio *s, const char *path);  /* a file of changes dropped on th
 void tune_keep(Studio *s);                    /* changes not in a file yet go into one */
 int  tune_save(Studio *s, const char *mark);  /* 1 = written */
 void studio_restart(Studio *s);                /* the open game from its title, or the scene again */
+void studio_tab_picture(Studio *s, const OwCanvas *c, const char *what);    /* a tab as it shows now, as a picture */
+void st_twice(OwCanvas *c, int x, int y, const uint16_t *px);     /* a DSi screen, twice as big */
 void studio_keys(Studio *s, const StudioInput *in, OwCanvas *c);    /* the preview's screens and its shortcut keys */
+void pair_tab(Studio *s, const StudioInput *in, OwCanvas *c);
+void pair_frame(Studio *s, const StudioInput *in, int see);    /* the PC version, one frame, after the game's own */
+void pair_leave(Studio *s);                   /* closes it */
+void creatures_tab(Studio *s, const StudioInput *in, OwCanvas *c);
+void creatures_leave(Studio *s);              /* closes its copies; what was counted is kept */
+void creatures_forget(Studio *s);
 void worlds_forget(Studio *s);                /* another game: its worlds are not these */
 void scenes_tab(Studio *s, const StudioInput *in, OwCanvas *c);
 void scenes_leave(Studio *s);

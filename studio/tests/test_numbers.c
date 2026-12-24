@@ -239,7 +239,8 @@ int main(int argc, char **argv)
     if (old < host.n) {
         CHECK(studio_open(&st, old));
         CHECK(!st.nums.changed || st.nums.tables);
-        CHECK(studio_open(&st, v) && !st.nums.changed);
+        i = st.nums.changed;                              /* two versions with the same numbers keep the changes between them */
+        CHECK(studio_open(&st, v) && st.nums.changed == i);
     } else CHECK(studio_open(&st, v) && st.nums.changed == n);       /* the same one again keeps them */
     in.dropped = path; frames(1); in.dropped = NULL;
     CHECK(st.tab == TAB_NUMBERS && st.nums.changed == n && now("Creatures|Zombie|Health") == 60);

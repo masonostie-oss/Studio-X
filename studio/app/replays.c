@@ -34,7 +34,7 @@ static void read_list(Studio *s)
     qsort(s->replay, (size_t)s->nreplay, sizeof(ReplayRow), later);
     for (i = 0; i < s->nreplay; i++) if (!strcmp(s->replay[i].r.dir, keep)) s->replay_sel = i;
 }
-void replays_forget(Studio *s) { s->with_mine = 0; s->replay_listed = s->nreplay = s->replay_sel = 0; s->check_on = -1; }
+void replays_forget(Studio *s) { s->with_mine = s->check_pc = 0; s->replay_listed = s->nreplay = s->replay_sel = 0; s->check_on = -1; }
 static void select_dir(Studio *s, const char *dir)
 {
     int i;
@@ -66,7 +66,7 @@ static int start_check(Studio *s, int row)
     if (s->checking) s->host->close(1);
     s->checking = 0;
     check_free(&s->check);
-    if (!(g = s->host->open(s->check_on, 1, &why))) { studio_say(s, why); s->check_all = 0; return 0; }
+    if (!(g = s->host->open(s->check_on + (s->check_pc ? PC_SIDE : 0), 1, &why))) { studio_say(s, why); s->check_all = 0; return 0; }
     s->check_row = row;
     s->checking = 1;
     q->state = 0;
@@ -82,7 +82,7 @@ static void work_check(Studio *s)
     check_work(&s->check, s->host->us, 12000);
     if (!s->check.state) return;
     q->state = s->check.state;
-    snprintf(q->on, sizeof(q->on), "%s", s->host->g[s->check_on].version);
+    snprintf(q->on, sizeof(q->on), "%.16s%s", s->host->g[s->check_on].version, s->check_pc ? " PC" : "");
     check_line(&s->check, q->line, sizeof(q->line));
     if (s->check_all && s->check_row + 1 < s->nreplay) { s->replay_sel = s->check_row + 1; start_check(s, s->check_row + 1); return; }
     if (s->check_all) {
@@ -118,14 +118,15 @@ static void start_watch(Studio *s)
         else snprintf(s->watch_what, sizeof(s->watch_what), "%.60s", q->line);
     } else snprintf(s->watch_what, sizeof(s->watch_what), "The whole replay, from its start.");
     if (s->with_mine && s->nums.changed) lib[n++] = s->check_on;
+    else if (s->check_pc) lib[n++] = s->check_on;
     else if (bad && old >= 0 && old != s->check_on) lib[n++] = old;
-    lib[n++] = s->check_on;
+    lib[n++] = s->check_on + (s->check_pc ? PC_SIDE : 0);
     stop_check(s);
     for (i = 0; i < n; i++) {
         const SxGame *g = s->host->open(lib[i], i + 1, &why);
         if (!g) { studio_say(s, why); s->watch_n = i; stop_watch(s); return; }
         player_start(&s->watch[i], g, s->host->card[i + 1], &q->r, s->with_mine && i == n - 1 ? &s->nums : NULL);
-        snprintf(s->watch_title[i], sizeof(s->watch_title[i]), "%.12s%s", s->host->g[lib[i]].version, n < 2 ? "" : s->with_mine && s->nums.changed ? i ? ", your numbers" : ", as it is" : i ? ", new" : ", as it was");
+        snprintf(s->watch_title[i], sizeof(s->watch_title[i]), "%.12s%s", s->host->g[lib[i] % PC_SIDE].version, n < 2 ? "" : s->check_pc ? i ? ", PC" : ", DSi" : s->with_mine && s->nums.changed ? i ? ", your numbers" : ", as it is" : i ? ", new" : ", as it was");
         s->watch_n = i + 1;
     }
     s->watching = 1;                                      /* getting there */
@@ -180,6 +181,18 @@ static void play_on(Studio *s)
     if (s->watch_piece + 1 < s->watch[0].r.pieces) { s->watch_piece++; s->watch_from = 0; s->watch_step = -1; s->watching = 1; }
     else s->watch_end = s->watch_paused = 1;
 }
+/* a PC version's picture at half its size, each pixel the middle of four */
+static void half(OwCanvas *c, int x, int y, const uint16_t *px)
+{
+    int i, j;
+    for (j = 0; j < SX_WIDE_H / 2; j++) for (i = 0; i < SX_WIDE_W / 2; i++) {
+        const uint16_t *q = px + j * 2 * SX_WIDE_W + i * 2;
+        uint32_t a = q[0], b = q[1], d = q[SX_WIDE_W], e = q[SX_WIDE_W + 1];
+        uint32_t r = (a & 31) + (b & 31) + (d & 31) + (e & 31), g = (a >> 5 & 31) + (b >> 5 & 31) + (d >> 5 & 31) + (e >> 5 & 31);
+        uint32_t l = (a >> 10 & 31) + (b >> 10 & 31) + (d >> 10 & 31) + (e >> 10 & 31);
+        c->px[(y + j) * c->w + x + i] = (uint16_t)(0x8000 | r >> 2 | g >> 2 << 5 | l >> 2 << 10);
+    }
+}
 static void watch_screen(Studio *s, OwCanvas *c)
 {
     int i, x = SCREEN2_X + SX_W + 8, y = TOP_Y;
@@ -190,6 +203,7 @@ static void watch_screen(Studio *s, OwCanvas *c)
     if (!s->watching) return;
     for (i = 0; i < s->watch_n; i++) {
         int sx = i ? SCREEN2_X : SCREEN_X;
+        if (s->watch[i].g->wide) { half(c, sx, TOP_Y, s->watch[i].g->wide); continue; }
         st_blit(c, sx, TOP_Y, s->watch[i].g->top, SX_W, SX_H);
         st_blit(c, sx, BOTTOM_Y, s->watch[i].g->bottom, SX_W, SX_H);
     }
@@ -365,10 +379,14 @@ void replays_tab(Studio *s, const StudioInput *in, OwCanvas *c)
         y += 16;
     }
     st_text(c, x, y + 8, "Check on version", DIM);
-    if (ow_ui_button(&s->ui, c, x + 110, y + 2, 110, 20, h->g[s->check_on].version)) {
-        for (i = 1; i <= h->n; i++) if (!strcmp(h->g[(s->check_on + i) % h->n].name, s->game->info->name)) break;
+    snprintf(b, sizeof(b), "%.16s%s", h->g[s->check_on].version, s->check_pc ? " PC" : "");
+    if (ow_ui_button(&s->ui, c, x + 110, y + 2, 110, 20, b)) {       /* each version's DSi side, then its PC side */
         stop_check(s);
-        s->check_on = (s->check_on + i) % h->n;
+        s->check_pc = !s->check_pc && studio_file(h, s->check_on + PC_SIDE);
+        if (!s->check_pc) {
+            for (i = 1; i <= h->n; i++) if (!strcmp(h->g[(s->check_on + i) % h->n].name, s->game->info->name)) break;
+            s->check_on = (s->check_on + i) % h->n;
+        }
         for (i = 0; i < s->nreplay; i++) s->replay[i].state = 0;
         return;
     }
@@ -384,7 +402,7 @@ void replays_tab(Studio *s, const StudioInput *in, OwCanvas *c)
     if (s->checking == 1 && s->check_row == s->replay_sel) {
         check_line(&s->check, line, sizeof(line));
         st_text(c, x, y + 4, line, INK);
-        for (i = 0; i < SX_H; i++) memcpy(c->px + (y + 20 + i) * c->w + x, s->check.q.g->top + i * SX_W, SX_W * 2);
+        if (s->check.q.g->top) for (i = 0; i < SX_H; i++) memcpy(c->px + (y + 20 + i) * c->w + x, s->check.q.g->top + i * SX_W, SX_W * 2);
         return;
     }
     if (q->state) {
@@ -402,7 +420,8 @@ void replays_tab(Studio *s, const StudioInput *in, OwCanvas *c)
             st_text(c, x, y + 6, "That is what your changed numbers do to it.", DIM);
         } else if (q->state == CHECK_CHANGED && mine) {
             y += 6;
-            if (!strcmp(q->on, q->r.base)) st_text(c, x, y, "It plays back a little differently from how it was recorded.", DIM);
+            if (s->check_pc) st_text(c, x, y, "The PC version plays it another way than the DSi's did.", DIM);
+            else if (!strcmp(q->on, q->r.base)) st_text(c, x, y, "It plays back a little differently from how it was recorded.", DIM);
             else st_text(c, x, y, "Meant to change? Then press \"This is right now\".", DIM);
         }
     } else st_text(c, x, y + 4, "Not checked yet. It plays by itself, much faster than you did.", DIM);
@@ -410,7 +429,7 @@ void replays_tab(Studio *s, const StudioInput *in, OwCanvas *c)
     y = TOP_Y + BODY_H - 34;
     if (ow_ui_button_lit(&s->ui, c, x, y, 150, 24, q->state == CHECK_CHANGED || q->state == CHECK_BROKE ? "Watch where it changed" : "Watch it", q->state > CHECK_SAME)
         && q->state != CHECK_CANT) { start_watch(s); return; }
-    if (q->state == CHECK_CHANGED && !(s->with_mine && s->nums.changed) && s->checking && s->check_row == s->replay_sel && ow_ui_button(&s->ui, c, x + 158, y, 130, 24, "This is right now")) {
+    if (q->state == CHECK_CHANGED && !s->check_pc && !(s->with_mine && s->nums.changed) && s->checking && s->check_row == s->replay_sel && ow_ui_button(&s->ui, c, x + 158, y, 130, 24, "This is right now")) {
         if (check_accept(&s->check)) {
             q->r = s->check.q.r;
             q->state = CHECK_SAME;

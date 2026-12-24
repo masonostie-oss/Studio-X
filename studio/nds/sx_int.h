@@ -1,10 +1,20 @@
-/* Inside the stand-in DSi: what sx_ds.c and sx_gx.c share. SPDX-License-Identifier: MIT */
+/* Inside a game library: what sx_run.c and the stand-in DSi (sx_ds.c, sx_gx.c) or PC (pc/sx_pc.c) share. SPDX-License-Identifier: MIT */
 #ifndef SX_INT_H
 #define SX_INT_H
 #include "nds.h"
 #include "../sx_api.h"
 extern SxStats sx_stats;
 void sx_unsupported(const char *what);
+/* sx_run.c for the stand-ins: the folder that stands in for the SD card, with its '/'; hands back to the app until its next frame; a clock */
+extern char sx_card[8];
+void sx_yield(void);
+uint64_t sx_now_ns(void);
+/* and what each stand-in does for it: getting ready, before and after each of the game's frames, cleaning up, and its screens and sound */
+int  sx_plat_start(uint32_t seed, void *io);
+void sx_plat_in(const SxInput *in);
+void sx_plat_out(void);
+void sx_plat_stop(void);
+void sx_plat_game(SxGame *g);
 /* texture banks: bit per bank A..D given to textures, bit per bank E, F, G given to texture palettes */
 extern unsigned sx_tex_banks, sx_pal_banks;
 void sx_gx_reset(void);
