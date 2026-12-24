@@ -309,6 +309,7 @@ int main(int argc, char **argv)
         frames(1);
         snprintf(b, sizeof(b), "r4-on-%s", host.g[i].version);
         shot(b);
+        if (check_row() == CHECK_CANT) { CHECK(i > v && st.check.q.why[0]); continue; }       /* an older version that can't open the newer world, and says so */
         tap(RX + 70, 26 + BODY_H - 34 + 12);
         CHECK(st.watching);
         for (k = 0; k < 3000 && st.watching == 1; k++) frames(1);
