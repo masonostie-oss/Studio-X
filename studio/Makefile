@@ -14,7 +14,7 @@ TOOLF    := -std=c99 $(WARN) -O2 $(SSE) -I$(OWDIR)
 
 APP_SRC  := $(filter-out app/win_main.c,$(wildcard app/*.c)) $(addprefix $(OWDIR)/,ow_canvas.c ow_ui.c ow_kv.c ow_replay.c ow_crc.c ow_log.c)
 APP_H    := $(wildcard app/*.h) sx_api.h $(wildcard $(OWDIR)/*.h)
-STAND    := nds/sx_ds.c nds/sx_gx.c
+STAND    := nds/sx_ds.c nds/sx_gx.c nds/sx_play.c
 STAND_H  := sx_api.h nds/nds.h nds/fat.h nds/sx_int.h nds/sx_heap.h
 
 all: test
