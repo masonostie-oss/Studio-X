@@ -2,6 +2,7 @@
  *   test_studio host-folder            checks, with every .so in the folder
  *   test_studio host-folder pictures   the same, and leaves pictures of the screens there
  *   test_studio host-folder - name     only the stress test, of the games whose name or version has that in it
+ *   test_studio host-folder - A B      the stress test on versions A and B turn about, and how their game code compares
  * SPDX-License-Identifier: MIT */
 #include "../app/studio.h"
 #include <dirent.h>
@@ -156,7 +157,7 @@ static void print_run(const Run *r)
     int i, k;
     printf("\n%s: peak of each scene\n%-26s", r->title, "");
     for (k = 0; k < r->nbar; k++) printf(" %9.9s", r->bar[k].name);
-    printf("  3D-engine  drawn code-us(mid,1in20) frames\n");
+    printf("  3D-engine  drawn code-us(1in4,1in20) frames\n");
     for (i = 0; i < r->nscene; i++) {
         const SceneResult *q = &r->r[i];
         printf("%-26s", r->name[i]);
@@ -196,6 +197,22 @@ int main(int argc, char **argv)
     find(from);
     CHECK(host.n > 0);
     if (fails) return 1;
+    if (argc > 4) {
+        static Run r[2];
+        const char *why;
+        for (n = 0; n < 2; n++) {
+            for (i = 0; i < host.n && strcmp(host.g[i].version, argv[3 + n]); i++) ;
+            if (i == host.n) { printf("no version %s here\n", argv[3 + n]); return 1; }
+            run_start(&r[n], open_slot(i, n + 1, &why));
+        }
+        while (!r[0].done || !r[1].done) { run_frame(&r[0]); run_frame(&r[1]); }
+        print_run(&r[0]);
+        print_run(&r[1]);
+        for (i = 0; i < r[0].nscene; i++) if (r[0].r[i].code)
+            printf("%-26s game code %+d%%\n", r[0].name[i], (int)(r[1].r[i].code * 100.0 / r[0].r[i].code + 0.5) - 100);
+        close_slot(1); close_slot(2);
+        return 0;
+    }
     if (argc > 3) {
         for (i = 0; i < host.n; i++) if (strstr(host.g[i].name, argv[3]) || strstr(host.g[i].version, argv[3])) {
             static Run r;

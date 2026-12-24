@@ -31,7 +31,7 @@ static void scene_over(Run *r)
         SceneResult *q = &r->r[r->scene];
         int n = q->frames < 2048 ? q->frames : 2048;
         qsort(r->ns, (size_t)n, sizeof(r->ns[0]), by_size);
-        if (n) { q->code = r->ns[n / 2]; q->code_worst = r->ns[n * 19 / 20]; }
+        if (n) { q->code = r->ns[n / 4]; q->code_worst = r->ns[n * 19 / 20]; }
     }
     r->frame = r->skip = 0;
     if (++r->scene < r->nscene) return;
@@ -315,8 +315,8 @@ static void both_table(OwCanvas *c, const Run *a, const Run *b)
             double x = (double)q->code / p->code;
             all += x; counted++;
             d = (int32_t)(x * 100 + 0.5) - 100;
-            if (d > -12 && d < 12) snprintf(t, sizeof(t), "about same"); else snprintf(t, sizeof(t), "%+d%%", (int)d);
-            st_right(c, E[3][2], y + 3, t, d >= 12 ? AMBER : d <= -12 ? GOOD : DIM);
+            if (d > -15 && d < 15) snprintf(t, sizeof(t), "about same"); else snprintf(t, sizeof(t), "%+d%%", (int)d);
+            st_right(c, E[3][2], y + 3, t, d >= 15 ? AMBER : d <= -15 ? GOOD : DIM);
         }
     }
     y += 10;

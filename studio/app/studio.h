@@ -75,7 +75,8 @@ typedef struct {
     uint32_t peak[STUDIO_BARS];
     int lost;                                 /* most polygons left out of a frame */
     uint32_t cycles, drawn;                   /* the 3D engine's busiest frame; the most drawing */
-    uint32_t code, code_worst;                /* the game's own code on this PC, ns a frame: the middle one, and 1 in 20 */
+    uint32_t code, code_worst;                /* the game's own code on this PC, ns: a frame at the calm end (1 in 4 is quicker,
+                                               * which other programs disturb least), and the slow 1 in 20 */
     int frames;
 } SceneResult;
 typedef struct {
