@@ -260,16 +260,17 @@ static uint32_t name_sum(uint32_t h, const char *t)
 }
 static uint32_t recipe_sum(int k)                 /* of the recipe as the game has it, before any of its numbers was changed */
 {
-    static uint32_t sum[512];
+    static uint32_t sum[1024];
     static int ready;
     int i, r;
-    if (!ready++) for (r = 0; r < RECIPE_N && r < 512; r++) {
+    if (!ready++) for (r = 0; r < RECIPE_N && r < 1024; r++) {
         const Recipe *q = &RECIPES[r];
         uint32_t h = name_sum(2166136261u, item_id_name(q->out)) + q->nout;
         for (i = 0; i < RECIPE_IN; i++) if (q->n[i]) h = name_sum(h, item_id_name(q->in[i])) + q->n[i];
+        if (q->table == 2) h = name_sum(h, "stonecutter");   /* 1.4.1: the same cut as a hand recipe stays apart */
         sum[r] = h;
     }
-    return k < 512 ? sum[k] : 0;
+    return k < 1024 ? sum[k] : 0;
 }
 static void put_step(uint8_t o[STEP], const SimIn *in)
 {
@@ -291,7 +292,7 @@ static void get_step(const uint8_t o[STEP], SimIn *in)
     in->held = o[4]; in->press = o[5]; in->sel = o[6];
     in->yaw = (uint16_t)ow_r16(o + 8); in->pitch = (int16_t)ow_r16(o + 10);
     in->op = o[12]; in->a = o[13]; in->b = o[14];
-    if (o[7]) for (i = 0; i < RECIPE_N && i < 255; i++) if (recipe_sum(i) == key) { in->craft = (uint8_t)(i + 1); break; }
+    if (o[7]) for (i = 0; i < RECIPE_N && i < 1024; i++) if (recipe_sum(i) == key) { in->craft = (uint16_t)(i + 1); break; }   /* 16 bits from Voxel X 1.4.1 */
     if (in->op == OP_PICK) for (i = 1; i < I_END; i++) if (item_info((item_t)i) && name_sum(1, item_id_name((item_t)i)) == key) {
         in->a = (uint8_t)i; in->b = (uint8_t)(i >> 8);
         break;
@@ -898,6 +899,7 @@ static const char *recipe_id(int r)
     static char b[128];
     int i, n = snprintf(b, sizeof(b), "%.30s from", item_id_name(RECIPES[r].out));
     for (i = 0; i < RECIPE_IN; i++) if (RECIPES[r].n[i]) n += snprintf(b + n, sizeof(b) - (size_t)n, " %.22s", item_id_name(RECIPES[r].in[i]));
+    if (RECIPES[r].table == 2) snprintf(b + n, sizeof(b) - (size_t)n, " at stonecutter");
     return b;
 }
 static const char *recipe_name(int r) { return item_name(RECIPES[r].out); }
