@@ -65,8 +65,9 @@ static void tex_label(int t, char *out, int n)
     static const char *const SIDE[6] = { "side", "side", "top", "bottom", "front", "front" };
     int b, f;
     for (b = 1; b < STATE_MAX; b++) for (f = 0; f < 6; f++) if (BLOCKS[b].name && BLOCKS[b].tex[f] == t) {
-        const uint8_t *x = BLOCKS[b].tex;
-        int all = x[0] == x[1] && x[0] == x[2] && x[0] == x[3] && x[0] == x[4] && x[0] == x[5];
+        int x0 = BLOCKS[b].tex[0];                      /* Voxel X 1.3.1 widened tex to 16 bits: read it by value */
+        int all = BLOCKS[b].tex[1] == x0 && BLOCKS[b].tex[2] == x0 && BLOCKS[b].tex[3] == x0 && BLOCKS[b].tex[4] == x0
+               && BLOCKS[b].tex[5] == x0;
         snprintf(out, (size_t)n, all ? "%.28s" : "%.28s (%s)", BLOCKS[b].name, SIDE[f]);
         return;
     }
