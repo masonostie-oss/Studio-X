@@ -325,6 +325,16 @@ uint32_t sx_voxel_step(World *w, Sim *s, const SimIn *in)
     if (!stalled) sx_took(NULL, 0);
     return ev & ~OPENS;
 }
+/* Voxel X 1.6.5: deep ground far under the eye waits to be made, so the world is told where the player stands */
+static void eye_at(fx32 y)
+{
+#ifdef DEEP_NEAR
+    world_set_eye(world, fx_floor(y));
+#else
+    (void)y;
+#endif
+}
+
 static int run(const uint8_t *step)
 {
     Sim *s = app_sim();
@@ -332,6 +342,7 @@ static int run(const uint8_t *step)
     uint32_t ev;
     get_step(step, &in);
     world_set_center(world, floor_shift(fx_floor(s->pl.x), 4), floor_shift(fx_floor(s->pl.z), 4));
+    eye_at(s->pl.y);
     while (world_stream(world, 1)) ;
     s->open = (uint8_t)open_now;
     ev = sim_step(world, s, &in);
@@ -453,6 +464,7 @@ static int start_from(const char *dir, const uint8_t x[SX_EXTRA], int how)
     world->checkpoint = app_leaving;
     carry_on(app_save, x);
     world_set_center(world, floor_shift(fx_floor(app_sim()->pl.x), 4), floor_shift(fx_floor(app_sim()->pl.z), 4));
+    eye_at(app_sim()->pl.y);
     while (world_stream(world, 1)) ;
     return 1;
 }
@@ -625,6 +637,7 @@ static int place(const int *pick, int frame, SxInput *in)
         int32_t bx = 0, bz = 0;
         int best = -1;
         world_set_center(world, floor_shift(x, 4), floor_shift(z, 4));
+        eye_at(0);                                        /* the ground looked through is all made */
         while (world_stream(world, 1)) ;
         for (k = 0; k < 25 * 25 && best < 0; k++) {
             int32_t tx, tz;
@@ -664,6 +677,7 @@ static int place(const int *pick, int frame, SxInput *in)
             s->pl.pitch = -5000;
         }
         world_set_center(world, floor_shift(x, 4), floor_shift(z, 4));
+        eye_at(s->pl.y);                                  /* where you stand now, so the ground under you is made */
         while (world_stream(world, 1)) ;
         stage = 2;
         since = frame;
