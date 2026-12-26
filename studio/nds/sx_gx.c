@@ -466,6 +466,28 @@ void glEnd(void) {}
 void glColor3b(uint8_t r, uint8_t g, uint8_t b) { GFX_COLOR = RGB15(r >> 3, g >> 3, b >> 3); }
 void glColor(rgb c) { GFX_COLOR = c; }
 void glTexCoord2t16(t16 u, t16 v) { tc_s = u; tc_t = v; }
+void glCallList(const void *list)
+{
+    const uint32_t *w = (const uint32_t *)list;
+    uint32_t n = *w++, i = 0;
+    static const int8_t ARGS[256] = { [FIFO_COLOR] = 1, [FIFO_TEX_COORD] = 1, [FIFO_VERTEX16] = 2, [FIFO_BEGIN] = 1 };
+    while (i < n) {
+        uint32_t head = w[i++];
+        int k;
+        for (k = 0; k < 4; k++) {
+            int id = (int)(head >> (k * 8) & 255);
+            uint32_t a = i < n ? w[i] : 0, b = i + 1 < n ? w[i + 1] : 0;
+            i += (uint32_t)ARGS[id];
+            switch (id) {
+            case FIFO_COLOR: glColor((rgb)a); break;
+            case FIFO_TEX_COORD: glTexCoord2t16((t16)(a & 0xFFFF), (t16)(a >> 16)); break;
+            case FIFO_VERTEX16: glVertex3v16((v16)(a & 0xFFFF), (v16)(a >> 16), (v16)(b & 0xFFFF)); break;
+            case FIFO_BEGIN: glBegin((int)a); break;
+            default: break;
+            }
+        }
+    }
+}
 void glVertex3v16(v16 x, v16 y, v16 z)
 {
     static uint32_t fmt_begin;

@@ -237,4 +237,13 @@ int  glTexImage2D(int target, int empty, GL_TEXTURE_TYPE_ENUM type, int sx, int 
 int  glColorTableEXT(int target, int empty, uint16_t n, int empty2, int empty3, const uint16_t *table);
 int  glAssignColorTable(int target, int name);
 void glTexParameter(int target, int param);
+/* a packed list of geometry commands, sent as the DSi sends it by DMA: its length in words, then words of up to four command
+ * ids, each followed by its arguments. The commands drawing needs are taken: begin, colour, texture place, a vertex */
+#define FIFO_NOP       0x00
+#define FIFO_COLOR     0x20
+#define FIFO_TEX_COORD 0x22
+#define FIFO_VERTEX16  0x23
+#define FIFO_BEGIN     0x40
+#define FIFO_END       0x41
+void glCallList(const void *list);
 #endif
