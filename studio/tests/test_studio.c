@@ -199,6 +199,7 @@ int main(int argc, char **argv)
 
     /* the world viewer, on the world just made, which it must leave alone */
     go(TAB_PLAY);
+    press(SX_B, 3); frames(20);                                  /* out of any screen the walk opened (B jumps in the world) */
     in.ptr_down = in.ptr_moved = 1;                              /* look down and dig, so there is something to save */
     for (i = 0; i < 60; i++) { in.ptr_x = SCREEN_X + 100; in.ptr_y = BOTTOM_Y + 50 + i * 2; frames(1); }
     in.ptr_down = 0;
