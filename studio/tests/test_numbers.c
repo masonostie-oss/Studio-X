@@ -87,7 +87,7 @@ int main(int argc, char **argv)
     const char *last = "";
     char path[200], b[400];
     int v, old, i, t, r, c, n, high, cells = 0;
-    int32_t was;
+    int32_t was, full;
     uint32_t sd;
     if (argc < 2) return 1;
     if (argc > 2 && strcmp(argv[2], "list")) shots = realpath(argv[2], NULL);
@@ -188,15 +188,16 @@ int main(int argc, char **argv)
 
     /* the tables: a creature, sorted by a column, a cell picked and changed */
     at("Creatures|Zombie|Health", &t, &r, &c);
+    full = now("Creatures|Zombie|Health");                /* 20 half hearts, or 100 points from Voxel X 1.9.8; the player has as much */
     st.num_table = t;
     st.num_row = r; st.num_col = c;
     frames(2);
     shot("n4-creatures");
     tap(PANEL_X + 10 + PANEL_W - 20 - 136 + 10, FOOT_AT - 24);
-    CHECK(now("Creatures|Zombie|Health") == 21);
+    CHECK(now("Creatures|Zombie|Health") == full + 1);
     put("Creatures|Zombie|Health", 60);
     put("Creatures|Pig|Attacks", 1);
-    put("Creatures|Pig|Hits for", 4);
+    put("Creatures|Pig|Hits for", full / 5);
     for (i = 0; i < st.nums.tables; i++) {
         st.num_table = i;
         st.num_scroll = st.num_sort = st.num_col = 0;
@@ -214,12 +215,12 @@ int main(int argc, char **argv)
     }
 
     /* it goes along into another scene: the pigs there bite */
-    put("Creatures|Cow|Attacks", 1); put("Creatures|Cow|Hits for", 4);
-    put("Creatures|Sheep|Attacks", 1); put("Creatures|Sheep|Hits for", 4);
+    put("Creatures|Cow|Attacks", 1); put("Creatures|Cow|Hits for", full / 5);
+    put("Creatures|Sheep|Attacks", 1); put("Creatures|Sheep|Hits for", full / 5);
     scene(1);
     CHECK(now("Creatures|Zombie|Health") == 60);
     frames(900);
-    CHECK(fact("Health") < 20);
+    CHECK(fact("Health") < full);
 
     /* saved, all to normal, brought back; and dropped on the window with another version open */
     go(TAB_NUMBERS);
@@ -232,7 +233,7 @@ int main(int argc, char **argv)
     CHECK(fs_list("numbers", 0, 0, b, sizeof(b)));
     snprintf(path, sizeof(path), "numbers/%.150s", b);
     tap(PANEL_X + 10 + PANEL_W - 20 - 50, FOOT_AT + 10);
-    CHECK(!st.nums.changed && now("Creatures|Zombie|Health") == 20 && now("Creatures|Pig|Attacks") == 0);
+    CHECK(!st.nums.changed && now("Creatures|Zombie|Health") == full && now("Creatures|Pig|Attacks") == 0);
     tap(PANEL_X + 10 + 230, FOOT_AT + 10);
     CHECK(st.nums.changed == n && now("Creatures|Zombie|Health") == 60);
     if (shots) { snprintf(b, sizeof(b), "cp '%.80s' '%.90s/changes.txt'", path, shots); CHECK(!system(b)); }
@@ -272,7 +273,8 @@ int main(int argc, char **argv)
 
     /* a bug's zip holds them */
     CHECK(bug_save(&st, "with numbers"));
-    snprintf(b, sizeof(b), "mkdir -p u; unzip -q -o '%s' -d u && grep -q 'Zombie, Health: 30.0 hearts, was 10.0' u/numbers.txt && grep -q Zombie u/what.txt", st.last_bug);
+    snprintf(b, sizeof(b), "mkdir -p u; unzip -q -o '%s' -d u && grep -q 'Zombie, Health: %s' u/numbers.txt && grep -q Zombie u/what.txt", st.last_bug,
+             full == 20 ? "30.0 hearts, was 10.0" : "60 points, was 100");
     CHECK(!system(b));
 
     /* both ends of everything, while the game runs with creatures round you */

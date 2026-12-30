@@ -33,6 +33,7 @@ void irqEnable(uint32_t irq);
 void swiWaitForVBlank(void);
 void lcdMainOnTop(void);
 void lcdMainOnBottom(void);
+void setBrightness(int which, int level);
 void DC_FlushRange(const void *p, uint32_t n);
 void DC_FlushAll(void);
 void dmaCopy(const void *src, void *dst, uint32_t n);
