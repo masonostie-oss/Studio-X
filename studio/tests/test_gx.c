@@ -190,7 +190,11 @@ int main(void)
     CHECK(glGenTextures(600, id));
     for (i = n = 0; i < 600; i++) { glBindTexture(0, id[i]); n += glTexImage2D(0, 0, GL_RGBA, 1, 1, 0, 0, NULL); }
     CHECK(n == 255 && s->tex_used == 128 + 255 * 512);
-    sx_vram(3, VRAM_D_TEXTURE_SLOT1);
+    sx_vram(3, VRAM_D_TEXTURE_SLOT1);                     /* libnds would place D's pictures at slot 3: nothing there */
+    CHECK(s->unsupported && s->tex_max == 128 * 1024);
+    sx_stats.unsupported = NULL;
+    sx_vram(3, VRAM_D_TEXTURE);
+    CHECK(!s->unsupported && s->tex_max == 256 * 1024);
     glBindTexture(0, id[599]);
     CHECK(glTexImage2D(0, 0, GL_RGBA, TEXTURE_SIZE_256, TEXTURE_SIZE_256, 0, 0, NULL) && s->tex_used == 128 + 255 * 512 + 0x20000);
     CHECK(glDeleteTextures(600, id) && s->tex_used == 128);

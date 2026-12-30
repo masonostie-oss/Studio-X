@@ -174,6 +174,11 @@ void videoBgDisableSub(int n) { S.mode_sub &= ~(1u << (8 + n)); }
 void sx_vram(int bank, int mode)
 {
     int tex = (mode & 7) == 3;
+    if (bank < 4 && tex && (mode >> 3 & 3) != bank) {
+        /* libnds places a picture by its bank's own address (A 0, B 1, C 2, D 3): in another slot it draws as nothing */
+        sx_unsupported("a texture bank in another bank's slot (libnds needs A, B, C, D at slots 0, 1, 2, 3)");
+        tex = 0;
+    }
     if (bank < 4) {
         sx_tex_banks = (sx_tex_banks & ~(1u << bank)) | (tex ? 1u << bank : 0);
         sx_stats.tex_max = 0;
