@@ -3,7 +3,7 @@
 One page of rules every X-line game follows (Voxel-X, Unit-X, Civil-Cities-X, and later Civil-Auto-X and Spar-X).
 They settle the places where the design pack in `docs/ow-categories/` disagreed with itself or with the code.
 Where this page and the design pack differ, this page wins. Written Dec 16, 2026; lessons from Voxel X added
-Dec 18, 2026 with ow-core 0.3.0.
+Dec 18, 2026 with ow-core 0.3.0. Checked against the games' code on Dec 31, 2026.
 
 ## 1. Numbers
 - **Fixed point:** `fx32` is 20.12 (`FX_ONE` = 4096), from `ow-core/ow_fx.h`. Games never define their own.
@@ -13,7 +13,7 @@ Dec 18, 2026 with ow-core 0.3.0.
   The pack's 4,096 steps per turn is replaced by this.
 - **No floating point** in any game's `core/` or in ow-core. Each repo's `make test` runs a float guard.
 - **Check numbers:** every game prints at least one check number from its tests (Voxel-X `9D79E90B` and
-  sim `8C161A52`, Unit-X `b8176368`; ow-core's own `ui check: 6FD992D3` and `audio check: 37D9D1FE`).
+  sim `D4177FCF` in 1.9, Unit-X `b8176368`; ow-core's own `ui check: 6FD992D3` and `audio check: 37D9D1FE`).
   A change that moves one is a behaviour change and has to be called out.
 - **Spend work units, not clock time.** Background jobs (lighting, meshes, saving) get a budget of work units a
   frame (`OwBudget`), never "until 4 ms have passed", so the same machine does the same work and a slow frame
@@ -33,7 +33,8 @@ Dec 18, 2026 with ow-core 0.3.0.
 - **How to stay inside it:** keep meshes in small local pieces (a block, a section, a room) and move each piece
   into place with the matrix, rather than sending world coordinates. Each game picks its own world-to-`v16`
   scale and writes it at the top of its DS front end (Voxel-X: one block = 1,024; Unit-X: world / 8).
-- **Budget:** under 2,048 triangles a frame is the hardware cap; aim for 1,700 or fewer.
+- **Budget:** the hardware holds 2,048 triangles or 6,144 corners a frame, whichever fills first. A game made of
+  four-sided faces (Voxel-X) fills the corners first, at 1,536 faces. Aim for 1,700 triangles or fewer, or 1,386 faces.
 - **Colour:** palettes and vertex colours are 15-bit BGR555 (`RGB15` on the DS). The PC converts from the same values.
 
 ## 3. Files
@@ -45,7 +46,9 @@ Dec 18, 2026 with ow-core 0.3.0.
   in bytes (u32), and a CRC-32 of every byte after the header (u32). Files that already exist and are
   already crash-safe keep their own layout (Voxel-X worlds, ow-core replays).
 - **Old saves keep loading.** Saved block and item ids go through a name palette, and new fields are added as
-  optional trailing fields with a default, so a file from an older version opens in a newer one.
+  optional trailing fields with a default, so a file from an older version opens in a newer one. One exception,
+  decided Dec 30, 2026: Voxel-X worlds from before 1.9.8 won't be converted. They stay on the card untouched, and
+  worlds from 2.0 on open in every later version.
 - **Settings files** are plain `key=value` lines through `ow_kv`: every value is range-checked on load, keys a
   build doesn't know are kept, and saving writes a temporary file and renames it over the old one.
 - **`city.owc` is 3,600 bytes.** The spec's 3,584 doesn't match its own layout. Its first 16 bytes are the

@@ -1,3 +1,5 @@
+> **Part of the original design pack, kept as history (noted 2026-12-31).** For the engine and its rules as they are now, go by [the shared rules](../shared-rules.md), [ow-core's README](../../ow-core/README.md) and [the Studio-X README](../../README.md). Where they differ, they win.
+
 # Studio-X Engine, `ow-core` C99 Runtime, Hardware Ladder & Home Server
 
 This document captures every architectural law, C99 module, binary format, hardware scaling tier, editor tool, verification gate, and home-server specification for **Studio-X** and **`ow-core`**.

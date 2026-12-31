@@ -1,3 +1,5 @@
+> **Part of the original design pack, kept as history (noted 2026-12-31).** For Voxel X as it is now, go by the Voxel-X repo: its [README](https://github.com/masonostie-oss/Voxel-X), [change log](https://github.com/masonostie-oss/Voxel-X/blob/main/CHANGELOG.md) and [project guide](https://github.com/masonostie-oss/Voxel-X/blob/main/docs/Voxel-X_Project_Guide.md). The game has replaced this file's block list, height, multiplayer and world settings plans.
+
 # Voxel X (formerly *OstieCraft* / *Voxel PCDS*): Minecraft Reference, Architecture & Prototype Audit
 
 **Publisher:** Ostie Works · **Engine:** `Studio-X` / `ow-core` (C99) / Standalone `Voxel PCDS` prototype  
