@@ -95,6 +95,7 @@ static void play(int n)
     in.ptr_down = in.ptr_moved = 0;
     frames(2);
 }
+static uint32_t still(void) { return 0; }
 /* the tape saves the game and goes on from the save every half minute: the player must never notice. The same play with it on
  * and off ends the same */
 static void test_unnoticed(int v, int scene)
@@ -109,6 +110,8 @@ static void test_unnoticed(int v, int scene)
         CHECK(scene_go(&st, st.pick));
         for (i = 0; i < 3000 && st.placing; i++) frames(1);
         CHECK(st.home != NULL);
+        st.tape.us = still;                               /* a slow machine's saves would stretch the half minute */
+        st.tape.gap = 30;                                 /* PIECE_GAP */
         if (k) st.tape.wait = 1 << 30;
         shuffle = 77;
         play(2400);
