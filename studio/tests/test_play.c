@@ -330,7 +330,7 @@ int main(int argc, char **argv)
     go(TAB_PLAY);
     frames(60);
     key(&in.replay);
-    play(400);
+    play(500);                                           /* a death in it takes a second and a half off the replay (2.0) */
     CHECK(st.tape.recording);
     for (i = 0; ; i++) { SxInput q; memset(&q, 0, sizeof(q)); if (st.game->info->place(st.place_pick, i, &q) <= 0) break; st.game->step(&q); }
     frames(60);
