@@ -44,7 +44,7 @@ static void creatures(int print)
     if (print) for (i = 0; i < z->n; i++) printf("%-12s %d.%d tall  %3d polygons %3d corners, on an empty stage of %d\n", z->c[i].name, z->c[i].tall / 4096, z->c[i].tall % 4096 * 10 / 4096,
                                                  z->cost[i].polys, z->cost[i].verts, z->cost[i].empty);
     for (i = 0; i < z->n; i++) {
-        CHECK(z->sel == i && z->cost[i].polys >= 6 && z->cost[i].verts >= z->cost[i].polys);
+        CHECK(z->sel == i && z->cost[i].polys >= 3 && z->cost[i].verts >= z->cost[i].polys);   /* 3: a painted slime is one box */
         for (k = 0; z->c[i].pose[k]; k++) {
             st.zoo.pose = k;
             frames(12);

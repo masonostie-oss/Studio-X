@@ -37,6 +37,7 @@ void glScalef(GLfloat x, GLfloat y, GLfloat z);
 void glRotatef(GLfloat a, GLfloat x, GLfloat y, GLfloat z);
 void glFrustum(GLdouble l, GLdouble r, GLdouble b, GLdouble t, GLdouble n, GLdouble f);
 void glGenTextures(GLsizei n, GLuint *t);
+void glDeleteTextures(GLsizei n, const GLuint *t);
 void glBindTexture(GLenum what, GLuint t);
 void glTexParameteri(GLenum what, GLenum p, GLint v);
 void glTexImage2D(GLenum what, GLint level, GLint inner, GLsizei w, GLsizei h, GLint border, GLenum fmt, GLenum type, const void *px);

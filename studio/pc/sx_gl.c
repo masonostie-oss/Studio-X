@@ -504,6 +504,16 @@ void glGenTextures(GLsizei n, GLuint *t)
     memset(tex + ntex, 0, (size_t)n * sizeof(Tex));
     ntex += n;
 }
+void glDeleteTextures(GLsizei n, const GLuint *t)      /* its memory is given back; the number isn't handed out again */
+{
+    int i;
+    sx_gl_sync();
+    for (i = 0; i < n; i++) if (t[i] && t[i] <= (GLuint)ntex) {
+        free(tex[t[i] - 1].px);
+        memset(&tex[t[i] - 1], 0, sizeof(Tex));
+        if (S.bound == t[i]) S.bound = 0;
+    }
+}
 void glBindTexture(GLenum w, GLuint t) { (void)w; if (!making) sx_gl_sync(); S.bound = t; }
 void glTexParameteri(GLenum w, GLenum p, GLint v)
 {

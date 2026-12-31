@@ -123,10 +123,11 @@ static void stand(Sim *s, fx32 x, fx32 y, fx32 z)
 /* from the title into any world, with the buttons, in a fixed shuffle, so a new menu layout doesn't matter; then the
  * world is made over from one seed, so every version is tested on the same land */
 #ifdef SX_PC
-/* the PC's menus by the mouse: Play, Create a world, then Create world at the bottom right; or Create where 1.1 has it */
+/* the PC's menus by the mouse: Play, Create a world, then Create world at the bottom right; or Create where 1.1 has it,
+ * which is where 1.9.8 has Quit on the title */
 static int into(int frame, SxInput *in)
 {
-    static const int16_t AT[][2] = { { 256, 158 }, { 130, 66 }, { 470, 352 }, { 256, 158 }, { 256, 295 } };
+    static const int16_t AT[][2] = { { 256, 148 }, { 130, 66 }, { 470, 352 }, { 256, 148 }, { 256, GEN_VERSION < 12 ? 295 : 148 } };
     const int16_t *p = AT[frame / 16 % 5];
     if (in_game && world) return 0;
     in->touch_x = p[0]; in->touch_y = p[1];
@@ -776,13 +777,20 @@ static void posed(Mob *m, int kind, int pose, int frame)
     default: break;
     }
 }
+/* the i-th creature still in the game: a number whose creature has left (named "(gone)") is passed over */
+static int kind_at(int i)
+{
+    int k;
+    if (i >= 0) for (k = 0; k < MOB_KINDS; k++) if (strcmp(mob_name(k), "(gone)") && !i--) return k;
+    return -1;
+}
 static int creature(int i, SxCreature *c)
 {
     const MobBox *b;
     const uint8_t *is;
     Mob m;
     int n, k, scale, wide = 0, tall = 0, low = 0;
-    if (i < 0 || i >= MOB_KINDS) return 0;
+    if ((i = kind_at(i)) < 0) return 0;
     posed(&m, i, 0, 0);
     n = mob_model(&m, &b, &scale);
     for (k = 0; k < n; k++) {
@@ -825,8 +833,8 @@ static int show(int i, int pose, int32_t turn, int32_t away, int frame, SxInput 
     if (!creature(i < -1 ? -2 - i : i, &c)) return 0;
     if (i >= 0) {
         Mob *m = &s->mob[0];
-        posed(m, i, pose, frame);
-        poses(i, &is);
+        posed(m, kind_at(i), pose, frame);
+        poses(kind_at(i), &is);
         m->b.x = cx; m->b.y = FXI(LAWN); m->b.z = cz;
         m->b.yaw = (uint16_t)turn;
         if (is[pose < 0 ? 0 : pose] == WALKING) {         /* round a small circle, facing the way it goes */
