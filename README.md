@@ -11,9 +11,19 @@ Home of the Ostie Works X line's shared pieces.
 
 GitHub checks ow-core on every push (Actions tab, "ow-core").
 
-Games: Voxel-X, Unit-X, Civil-Cities-X, with Civil-Auto-X, Spar-X and Supers-Rise planned.
+Studio-X.exe opens Voxel X 1.9.8, its older versions 1.1 and 1.0, and Ironfall (Unit-X).
+
+Games: [Voxel-X](https://github.com/masonostie-oss/Voxel-X), Unit-X, Civil-Cities-X, with Civil-Auto-X, Spar-X and Supers-Rise planned.
 
 ## Studio-X.exe
+
+<p align="center">
+  <img src="docs/img/pc-and-dsi.png" width="49%" alt="Voxel X's DSi version and PC version side by side, on the same river">
+  <img src="docs/img/creatures.png" width="49%" alt="The creature viewer with a cow, its size beside you and what it costs the DSi">
+  <img src="docs/img/stress-test.png" width="49%" alt="The stress test's table: seven heavy scenes and how close each is to the DSi's limits">
+  <img src="docs/img/numbers.png" width="49%" alt="The Numbers tab: walking speed, jump, gravity and more as sliders beside the game">
+</p>
+<p align="center"><sub>Version 4 with Voxel X 1.9.8. The frame rates in these pictures are a PC's, not a DSi's.</sub></p>
 
 **Get it:** Actions tab, "studio", the newest run with a green tick, then "Studio-X-windows" at the bottom of the page.
 Unzip it and open Studio-X.exe. `README.txt` in the zip has the controls, the bars and what is an estimate. To look at a
