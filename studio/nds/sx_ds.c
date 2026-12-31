@@ -26,7 +26,7 @@ static struct {
     uint32_t mode, mode_sub;
     uint8_t *vram[2];                         /* background memory, of the main and the sub engine */
     struct { int kind, pri; uint32_t at; } bg[2][4];    /* layers 2 and 3: 0 none, 1 = 16-bit, 2 = 256 colours; where */
-    int gx_on_bottom;
+    int gx_on_bottom, bright[2];              /* each engine's own dimmer: -16 black, 16 white */
     uint16_t *line3d;
     int console, con_x, con_y;
     char con[24][33];
@@ -95,6 +95,13 @@ void irqSet(uint32_t irq, void (*fn)(void)) { if (irq & IRQ_VBLANK) S.vblank = f
 void irqEnable(uint32_t irq) { (void)irq; }
 void lcdMainOnTop(void) { S.gx_on_bottom = 0; }
 void lcdMainOnBottom(void) { S.gx_on_bottom = 1; }
+/* which: 1 the main engine, 2 the sub one, 3 both */
+void setBrightness(int which, int level)
+{
+    level = level < -16 ? -16 : level > 16 ? 16 : level;
+    if (which & 1) S.bright[0] = level;
+    if (which & 2) S.bright[1] = level;
+}
 void DC_FlushRange(const void *p, uint32_t n) { (void)p; (void)n; }
 void DC_FlushAll(void) {}
 void dmaCopy(const void *s, void *d, uint32_t n) { memcpy(d, s, n); }
@@ -277,6 +284,15 @@ static void draw_layer(uint16_t *out, int e, int layer)
         } else if (at < room && v[at]) *out = pal[v[at]] | 0x8000;     /* number 0 is see-through */
     }
 }
+static void dim(uint16_t *px, int level)
+{
+    int i, k, up = level > 0, n = up ? level : -level;
+    for (i = 0; i < SX_W * SX_H; i++) {
+        uint32_t c = px[i], out = 0x8000;
+        for (k = 0; k < 15; k += 5) { uint32_t v = c >> k & 31; out |= (up ? v + (31 - v) * (uint32_t)n / 16 : v - v * (uint32_t)n / 16) << k; }
+        px[i] = (uint16_t)out;
+    }
+}
 static void compose(void)
 {
     uint16_t *px[2] = { S.gx_on_bottom ? bottom : top, S.gx_on_bottom ? top : bottom };
@@ -292,6 +308,7 @@ static void compose(void)
         }
     }
     if (S.console) for (i = 0; i < 24; i++) say(px[1], 1, i * 8, S.con[i], 8, 1, 9);
+    for (e = 0; e < 2; e++) if (S.bright[e]) dim(px[e], S.bright[e]);
 }
 
 /* ---------------------------------------------------------------- sound: 16 channels, mixed a frame at a time */

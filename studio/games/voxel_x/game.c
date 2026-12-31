@@ -365,7 +365,7 @@ static void look(int32_t v[SX_FACTS])
     const Sim *s = app_sim();
     uint32_t h = 1;
     int32_t cx = fx_floor(s->pl.x) & ~15, cz = fx_floor(s->pl.z) & ~15;
-    int i, x, y, z;
+    int i, x, y, z, low;
     v[F_X] = s->pl.x; v[F_Y] = s->pl.y; v[F_Z] = s->pl.z;
     v[F_HEALTH] = s->health; v[F_HUNGER] = s->food;
     for (i = 0; i < INV_N + ARMOR_N; i++) {
@@ -382,9 +382,14 @@ static void look(int32_t v[SX_FACTS])
     }
     v[F_WHERE] = (int32_t)h;
     if (!sum[1]) for (i = 1; i < STATE_MAX && BLOCKS[i].id_name; i++) sum[i] = name_sum(name_sum(2166136261u, BLOCKS[i].id_name), BLOCKS[i].props) | 1;
+    low = 0;
+#ifdef DEEP_NEAR
+    low = (DEEP_LOW(fx_floor(s->pl.y)) + 1) * 16;         /* deeper ground is made when you come near, sooner or later: not a difference */
+    if (low < 0) low = 0;
+#endif
     for (h = 1, z = -16; z < 32; z++) for (x = -16; x < 32; x++) {
         if (!world_column(world, (cx + x) >> 4, (cz + z) >> 4)) continue;
-        for (y = 0; y < WORLD_H; y++) h = h * 31 + sum[world_get(world, cx + x, y, cz + z)];
+        for (y = low; y < WORLD_H; y++) h = h * 31 + sum[world_get(world, cx + x, y, cz + z)];
     }
     v[F_BLOCKS] = (int32_t)h;
     v[F_TIME] = (int32_t)(s->time % DAY_TICKS);
@@ -485,13 +490,22 @@ static const char *const MODE[] = { "Survival", "Creative", NULL };
 static const char *const COUNT_NAME[] = { "1", "3", "8", "24", NULL };
 static const uint8_t COUNT_IS[] = { 1, 3, 8, 24 };
 /* name count, in the hotbar first; a piece of armor is worn */
+#if DATA_VERSION >= 24                                    /* Voxel X 1.9.8: five materials, the saw, a shovel that tills, no TNT */
+#define TOOL_KIT "copper_pickaxe 1 copper_saw 1 copper_shovel 1 copper_sword 1"
+#define SPARK_KIT "signal_flare 16"
+#define FARM_TOOL "diamond_shovel 1"
+#else
+#define TOOL_KIT "stone_pickaxe 1 stone_axe 1 stone_shovel 1 stone_sword 1"
+#define SPARK_KIT "tnt 16"
+#define FARM_TOOL "diamond_hoe 1"
+#endif
 static const struct { const char *name, *items; } KIT[] = {
     { "Nothing", "" },
-    { "Tools and food", "stone_pickaxe 1 stone_axe 1 stone_shovel 1 stone_sword 1 torch 32 cooked_porkchop 8 bread 8 crafting_table 1 furnace 1 coal 16" },
+    { "Tools and food", TOOL_KIT " torch 32 cooked_porkchop 8 bread 8 crafting_table 1 furnace 1 coal 16" },
     { "Fighting gear", "diamond_sword 1 bow 1 arrow 64 cooked_porkchop 16 golden_apple 2 iron_helmet 1 iron_chestplate 1 iron_leggings 1 iron_boots 1" },
     { "Building blocks", "cobblestone 64 oak_planks 64 glass 64 bricks 64 sandstone 64 torch 64 oak_door 4 ladder 32 oak_fence 32 white_wool 64 painting 16" },
-    { "Spark dust kit", "redstone 64 redstone_torch 32 repeater 32 piston 16 sticky_piston 16 lever 16 stone_button 16 redstone_lamp 16 note_block 8 dispenser 4 rail 64 powered_rail 32 minecart 1 tnt 16 flint_and_steel 1" },
-    { "Farm and fishing", "diamond_hoe 1 wheat_seeds 64 bone_meal 64 water_bucket 1 fishing_rod 1 oak_sapling 16 shears 1 bucket 1 boat 1" } };
+    { "Spark dust kit", "redstone 64 redstone_torch 32 repeater 32 piston 16 sticky_piston 16 lever 16 stone_button 16 redstone_lamp 16 note_block 8 dispenser 4 rail 64 powered_rail 32 minecart 1 " SPARK_KIT " flint_and_steel 1" },
+    { "Farm and fishing", FARM_TOOL " wheat_seeds 64 bone_meal 64 water_bucket 1 fishing_rod 1 oak_sapling 16 shears 1 bucket 1 boat 1" } };
 #define KITS ((int)(sizeof(KIT) / sizeof(KIT[0])))
 static const char *kit_name[KITS + 1], *mob_list[MOB_KINDS + 4];
 enum { M_NONE, M_ANIMALS, M_MONSTERS, M_FIRST };
@@ -837,7 +851,19 @@ static int show(int i, int pose, int32_t turn, int32_t away, int frame, SxInput 
 #define SPEED 20, 4096, 2, "blocks/s"
 #define SHARE 100, 4096, 0, "%"
 #define TICKS 1, 20, 2, "seconds"
+#if HEALTH_MAX >= 100                                    /* Voxel X 1.9.8: health and food are points of 100, not half hearts and drumsticks */
+#define HEARTS 1, 1, 0, "points"
+#define FOODS 100, 1, 1, 1, 0, "points"
+#define MOB_MOST 255
+#define HIT_MOST 100
+#define FOOD_NOTE "Food is in points of 100. Digs is how much faster than a hand."
+#else
 #define HEARTS 1, 2, 1, "hearts"
+#define FOODS 20, 1, 1, 2, 1, "drumsticks"
+#define MOB_MOST 200
+#define HIT_MOST 40
+#define FOOD_NOTE "Food is in drumsticks. Digs is how much faster than a hand."
+#endif
 #define PLAIN 1, 1, 0, ""
 #define ONE_IN 1, 1, 0, "to 1"
 #define TIRED 1, 1, 0, ""
@@ -856,7 +882,7 @@ static const SxColumn *dial_cell(int r, int c) { (void)c; return &DIAL[r].q; }
 static int dial_get(int r, int c, int32_t *v) { (void)c; *v = *DIAL[r].at; return 1; }
 static void dial_set(int r, int c, int32_t v) { (void)c; *DIAL[r].at = (int)v; }
 
-static const SxColumn MOB_COL[] = { { "Health", 1, 200, 1, HEARTS }, { "Hits for", 0, 40, 1, HEARTS }, { "Speed", 0, 3000, 10, SPEED },
+static const SxColumn MOB_COL[] = { { "Health", 1, MOB_MOST, 1, HEARTS }, { "Hits for", 0, HIT_MOST, 1, HEARTS }, { "Speed", 0, 3000, 10, SPEED },
                                     { "Drops", 0, 16, 1, PLAIN }, { "Attacks", 0, 1, 1, 1, 1, SX_YES_NO, "" }, { NULL } };
 static const char *mob_id(int r) { return MOBS[r].name; }
 static int mob_get(int r, int c, int32_t *v)
@@ -879,7 +905,7 @@ static void mob_set(int r, int c, int32_t v)
 
 /* items: every plain one, and a block's item where a stack or fuel can be told apart */
 static const SxColumn ITEM_COL[] = { { "Stack", 1, 64, 1, PLAIN }, { "Lasts", 1, 5000, 1, 1, 1, 0, "uses" }, { "Digs", 1, 40, 1, 1, 1, 0, "times a hand" },
-                                     { "Food", 1, 20, 1, 1, 2, 1, "drumsticks" }, { "Burns", 20, 32000, 20, 1, 20, 0, "seconds" }, { NULL } };
+                                     { "Food", 1, FOODS }, { "Burns", 20, 32000, 20, 1, 20, 0, "seconds" }, { NULL } };
 static uint8_t item_fits[I_END];                          /* bits: which columns say something about it, as it was made */
 static const ItemInfo *item_at(int r) { return item_info((item_t)r); }
 static int item_get(int r, int c, int32_t *v)
@@ -939,11 +965,18 @@ static void recipe_set(int r, int c, int32_t v)
 }
 
 /* blocks: a block and all its states that had the same number */
-static const SxColumn BLOCK_COL[] = { { "Hardness", 0, 254, 1, 1, 10, 1, "" }, { "Gives light", 0, 15, 1, PLAIN }, { "Needs tool", 0, 4, 1, 1, 1, 0, "" }, { NULL } };
+#if DATA_VERSION >= 24                                   /* Voxel X 1.9.8: five materials */
+#define TIERS 5
+#define TIER_WORDS "any", "wood", "copper", "iron", "tungsten", "diamond"
+#else
+#define TIERS 4
+#define TIER_WORDS "any", "wood", "stone", "iron", "diamond"
+#endif
+static const SxColumn BLOCK_COL[] = { { "Hardness", 0, 254, 1, 1, 10, 1, "" }, { "Gives light", 0, 15, 1, PLAIN }, { "Needs tool", 0, TIERS, 1, 1, 1, 0, "" }, { NULL } };
 static const char *block_word(int r, int c)
 {
-    static const char *const TIER[5] = { "any", "wood", "stone", "iron", "diamond" };
-    return c == 2 ? TIER[BLOCKS[r + 1].tier < 5 ? BLOCKS[r + 1].tier : 4] : NULL;
+    static const char *const TIER[TIERS + 1] = { TIER_WORDS };
+    return c == 2 ? TIER[BLOCKS[r + 1].tier <= TIERS ? BLOCKS[r + 1].tier : TIERS] : NULL;
 }
 extern uint8_t EMIT_LV[STATE_MAX];            /* core/light.c */
 static const char *block_id(int r) { return BLOCKS[r + 1].id_name; }
@@ -976,7 +1009,7 @@ static SxTable TABLES[] = {
     { "How it plays", NULL, NULL, DIALS, dial_id, dial_name, dial_group, dial_cell, NULL, dial_get, dial_set },
     { "Creatures", "New health is for new ones. Drops: the most they leave.", MOB_COL, MOB_KINDS, mob_id, mob_id, NULL, NULL, NULL, mob_get, mob_set },
     { "Blocks", "Harder takes longer to dig. Light shows on ones placed after.", BLOCK_COL, B_COUNT - 1, block_id, block_name, NULL, NULL, block_word, block_get, block_set },
-    { "Items", "Food is in drumsticks. Digs is how much faster than a hand.", ITEM_COL, I_END, item_id, item_name, NULL, NULL, NULL, item_get, item_set },
+    { "Items", FOOD_NOTE, ITEM_COL, I_END, item_id, item_name, NULL, NULL, NULL, item_get, item_set },
     { "Recipes", "How many of each part, and how many you get.", RECIPE_COL, 0, recipe_id, recipe_name, NULL, NULL, recipe_word, recipe_get, recipe_set },
     { NULL } };
 static void __attribute__((constructor)) count_recipes(void) { TABLES[4].rows = RECIPE_N; }
@@ -987,6 +1020,7 @@ static void __attribute__((constructor)) count_recipes(void) { TABLES[4].rows = 
 #undef SHARE
 #undef TICKS
 #undef HEARTS
+#undef FOODS
 #undef PLAIN
 #undef ONE_IN
 #undef TIRED
