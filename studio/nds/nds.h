@@ -232,6 +232,7 @@ void glColor(rgb c);
 void glTexCoord2t16(t16 u, t16 v);
 int  glGenTextures(int n, int *names);
 int  glDeleteTextures(int n, int *names);
+void glResetTextures(void);
 int  glBindTexture(int target, int name);
 int  glTexImage2D(int target, int empty, GL_TEXTURE_TYPE_ENUM type, int sx, int sy, int empty2, int param, const void *px);
 int  glColorTableEXT(int target, int empty, uint16_t n, int empty2, int empty3, const uint16_t *table);

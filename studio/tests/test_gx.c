@@ -198,6 +198,8 @@ int main(void)
     glBindTexture(0, id[599]);
     CHECK(glTexImage2D(0, 0, GL_RGBA, TEXTURE_SIZE_256, TEXTURE_SIZE_256, 0, 0, NULL) && s->tex_used == 128 + 255 * 512 + 0x20000);
     CHECK(glDeleteTextures(600, id) && s->tex_used == 128);
+    glResetTextures();                              /* Voxel X 1.9.7 fills picture memory afresh for each texture pack */
+    CHECK(s->tex_used == 0 && s->pal_used == 0 && s->textures == 0 && glGenTextures(1, id) && id[0] == 1);
 
     /* the heap runs out where the DSi's does */
     {

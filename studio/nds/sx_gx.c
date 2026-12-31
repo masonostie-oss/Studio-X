@@ -119,6 +119,13 @@ int glDeleteTextures(int n, int *names)
     count_tex();
     return 1;
 }
+void glResetTextures(void)                      /* every texture and palette gone at once, all of the memory free */
+{
+    int i;
+    for (i = 1; i < TEX_MAX; i++) if (tex[i].made) { tex_empty(&tex[i]); pal_drop(tex[i].pal); memset(&tex[i], 0, sizeof(tex[i])); }
+    active = 0;
+    count_tex();
+}
 int glBindTexture(int target, int name)
 {
     (void)target;
