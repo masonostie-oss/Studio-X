@@ -17,6 +17,7 @@ static void play(int n)
         in.ptr_down = r >> 26 & 1; in.ptr_moved = 1;       /* the stylus turns the view */
         in.ptr_x = SCREEN_X + 100 + (i % 40) * 2; in.ptr_y = BOTTOM_Y + 60 + (int)(r >> 28);
         frames(1);
+        wake();
     }
     memset(&in, 0, sizeof(in));
     frames(2);

@@ -11,7 +11,7 @@ Home of the Ostie Works X line's shared pieces.
 
 GitHub checks ow-core on every push (Actions tab, "ow-core").
 
-Studio-X.exe opens Voxel X 1.9.8, its older versions 1.1 and 1.0, and Ironfall (Unit-X).
+Studio-X.exe opens Voxel X 2.0, its older versions 1.1 and 1.0, and Ironfall (Unit-X).
 
 Games: [Voxel-X](https://github.com/masonostie-oss/Voxel-X), Unit-X, Civil-Cities-X, with Civil-Auto-X, Spar-X and Supers-Rise planned.
 

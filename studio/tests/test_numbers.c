@@ -219,7 +219,7 @@ int main(int argc, char **argv)
     put("Creatures|Sheep|Attacks", 1); put("Creatures|Sheep|Hits for", full / 5);
     scene(1);
     CHECK(now("Creatures|Zombie|Health") == 60);
-    frames(900);
+    for (i = 0; i < 900 && fact("Health") >= full; i++) frames(1);   /* 2.0 stops when they win, and wakes you in full health */
     CHECK(fact("Health") < full);
 
     /* saved, all to normal, brought back; and dropped on the window with another version open */

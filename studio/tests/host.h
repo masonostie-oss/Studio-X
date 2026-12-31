@@ -92,6 +92,26 @@ static void tap(int x, int y)
     frames(3);
     in.ptr_moved = 0;
 }
+/* Voxel X 2.0 stops on a screen of its own when the player dies: once the day has stood still for a second, press Respawn */
+static void __attribute__((unused)) wake(void)
+{
+    static int32_t last;
+    static int still_for;
+    int32_t v[SX_FACTS];
+    StudioInput was = in;
+    int i;
+    if (!st.game || !st.game->info->look || !st.game->info->facts) return;
+    memset(v, 0, sizeof(v));
+    st.game->info->look(v);
+    for (i = 0; st.game->info->facts[i].name && strcmp(st.game->info->facts[i].name, "Time of day"); i++) ;
+    if (!st.game->info->facts[i].name || v[i] != last) { last = v[i]; still_for = 0; return; }
+    if (++still_for < 60) return;
+    still_for = 0;
+    memset(&in, 0, sizeof(in));
+    frames(2);
+    tap(SCREEN_X + 128, BOTTOM_Y + 109);
+    in = was;
+}
 static void shot(const char *name)
 {
     char path[512];

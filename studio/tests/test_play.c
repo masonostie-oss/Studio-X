@@ -89,6 +89,7 @@ static void play(int n)
         in.ptr_x = SCREEN_X + 40 + (hold * 3) % 180;
         in.ptr_y = BOTTOM_Y + 100 + (int)(r >> 25 & 31);
         frames(1);
+        wake();
     }
     shuffle = r;
     in.keys = 0;

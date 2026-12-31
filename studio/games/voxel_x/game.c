@@ -324,7 +324,7 @@ uint32_t sx_voxel_step(World *w, Sim *s, const SimIn *in)
     s->open = OPEN_NONE;                                 /* or the game would show its chest screen, and stop */
     stalled = !!(ev & SIM_EV_STALL);
     if (!stalled) sx_took(NULL, 0);
-    return ev & ~OPENS;
+    return ev & ~(OPENS | (uint32_t)SIM_EV_DIED);        /* 2.0: nor its death screen: the steps go on from where the player woke */
 }
 /* Voxel X 1.6.5: deep ground far under the eye waits to be made, so the world is told where the player stands */
 static void eye_at(fx32 y)

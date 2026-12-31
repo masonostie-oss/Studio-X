@@ -13,7 +13,7 @@ Dec 18, 2026 with ow-core 0.3.0. Checked against the games' code on Dec 31, 2026
   The pack's 4,096 steps per turn is replaced by this.
 - **No floating point** in any game's `core/` or in ow-core. Each repo's `make test` runs a float guard.
 - **Check numbers:** every game prints at least one check number from its tests (Voxel-X `9D79E90B` and
-  sim `691A7E23` in 1.9.8 (`D4177FCF` in 1.9), Unit-X `b8176368`; ow-core's own `ui check: 6FD992D3` and `audio check: 37D9D1FE`).
+  sim `691A7E23` since 1.9.8 (`D4177FCF` in 1.9), Unit-X `b8176368`; ow-core's own `ui check: 6FD992D3` and `audio check: 37D9D1FE`).
   A change that moves one is a behaviour change and has to be called out.
 - **Spend work units, not clock time.** Background jobs (lighting, meshes, saving) get a budget of work units a
   frame (`OwBudget`), never "until 4 ms have passed", so the same machine does the same work and a slow frame
