@@ -87,7 +87,7 @@ static void play(int n)
         in.keys = (k < 6 ? SX_UP : 0) | (k == 1 || k == 6 ? SX_L : 0) | ((k == 2 || k == 7) && i % 30 < 2 ? SX_R : 0) | (k == 3 && i % 20 < 3 ? SX_A : 0);
         in.ptr_down = in.ptr_moved = k > 4;
         in.ptr_x = SCREEN_X + 40 + (hold * 3) % 180;
-        in.ptr_y = BOTTOM_Y + 100 + (int)(r >> 25 & 31);
+        in.ptr_y = BOTTOM_Y + 100 + (int)(r >> 25 & 31) % 29;   /* never on Save and Quit, just below (2.0) */
         frames(1);
         wake();
     }

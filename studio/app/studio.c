@@ -615,3 +615,39 @@ void studio_frame(Studio *s, const StudioInput *in, OwCanvas *c)
     ow_ui_end(&s->ui);
     if (real != in) ask_box(s, real, c);
 }
+
+/* Voxel X 2.0 stops on a screen of its own when the player dies. A check that plays by itself calls this each frame: when the
+ * day stands still it lets go of every button, presses Respawn as a player would, and comes back once the day goes on. So a
+ * death takes nothing off the time the check plays, and none of its buttons can land on Save and Quit */
+static int day_now(const Studio *s, int32_t *day)
+{
+    int32_t v[SX_FACTS];
+    int i;
+    if (!s->game || !s->game->info->look || !s->game->info->facts) return 0;
+    memset(v, 0, sizeof(v));
+    s->game->info->look(v);
+    for (i = 0; s->game->info->facts[i].name && strcmp(s->game->info->facts[i].name, "Time of day"); i++) ;
+    if (!s->game->info->facts[i].name) return 0;
+    *day = v[i];
+    return 1;
+}
+void studio_wake(Studio *s, OwCanvas *c)
+{
+    static int32_t last;
+    static int still;
+    int32_t day;
+    StudioInput in;
+    int i;
+    if (!day_now(s, &day)) return;
+    if (day != last) { last = day; still = 0; return; }
+    if (still++ % 240 != 8) return;                      /* another screen can hold the day too: then the check plays on */
+    memset(&in, 0, sizeof(in));
+    in.ptr_x = SCREEN_X + 128; in.ptr_y = BOTTOM_Y + 109;
+    for (i = 0; i < 120 && day_now(s, &day) && day == last; i++) {
+        in.ptr_moved = i >= 60 && i < 66;
+        in.ptr_down = i >= 60 && i < 63;
+        studio_frame(s, &in, c);
+    }
+    in.ptr_moved = in.ptr_down = 0;
+    studio_frame(s, &in, c);
+}

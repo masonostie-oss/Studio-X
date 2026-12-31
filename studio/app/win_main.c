@@ -307,9 +307,14 @@ static int self_check(void)
                 in.keys = i % 200 < 150 ? SX_UP : SX_R;
                 ow_win_pump(&win);
                 studio_frame(&st, &in, &cv);
+                studio_wake(&st, &cv);
             }
             in.keys = 0;
-            if (st.twin.row < 6 || st.twin.differs || st.twin.why[0]) return 19;
+            if (st.twin.row < 6 || st.twin.differs || st.twin.why[0]) {
+                FILE *f = fopen("check.txt", "w");
+                if (f) { fprintf(f, "%s %s: %d s beside its PC version, differs %d, %s\n", host.g[k].name, host.g[k].version, st.twin.row, st.twin.differs, st.twin.why); fclose(f); }
+                return 19;
+            }
         }
         if (st.game->info->creature) {            /* every creature opened, and what it costs */
             st.tab = TAB_CREATURES;
@@ -325,7 +330,7 @@ static int self_check(void)
         st.tab = TAB_PLAY;
         RUN(60)
         in.replay = 1; RUN(1) in.replay = 0;
-        for (i = 0; i < 2000; i++) { in.keys = i % 500 < 400 ? SX_UP : SX_R; studio_frame(&st, &in, &cv); }
+        for (i = 0; i < 2400; i++) { in.keys = i % 500 < 400 ? SX_UP : SX_R; studio_frame(&st, &in, &cv); studio_wake(&st, &cv); }
         in.keys = 0;
         in.replay = 1; RUN(1) in.replay = 0;
         if (st.tape.r.seconds < 30 || st.tape.r.pieces < (st.tape.gap > 30 ? 1 : 2)) {     /* a slow disk: longer pieces */

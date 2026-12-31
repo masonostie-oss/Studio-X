@@ -245,6 +245,7 @@ int  studio_add(StudioHost *h, const char *file, const SxGameInfo *info);
 const char *studio_file(const StudioHost *h, int i);       /* library i's file, or its PC version's for i + PC_SIDE: NULL if there is none */
 int  studio_is_pc(const char *file);                       /* a PC version: found through the DSi's, not a game of its own */
 void studio_init(Studio *s, StudioHost *h);
+void studio_wake(Studio *s, OwCanvas *c);                               /* once a frame, for the checks that play by themselves */
 void studio_frame(Studio *s, const StudioInput *in, OwCanvas *c);   /* runs what is showing one frame and draws it */
 void studio_quit(Studio *s);                  /* closes everything; the open game saves */
 int  studio_open(Studio *s, int i);           /* opens game i in the preview; 1 = open */
