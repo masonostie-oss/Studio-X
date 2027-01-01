@@ -1,4 +1,4 @@
-# ow-core 0.3.0
+# ow-core 0.3.1
 
 The shared engine core of the Ostie Works X line, used by Voxel-X and Unit-X, and next by Civil-Cities-X.
 Pure C99, integer only, no OS or GPU headers beyond `stdio.h`, so every machine computes the same numbers.
@@ -16,6 +16,7 @@ Pure C99, integer only, no OS or GPU headers beyond `stdio.h`, so every machine 
 | `ow_crc.h` | 0.3.0 adds `ow_crc32_u32`, the same CRC one 32-bit word at a time, for check numbers |
 | `ow_tick.h` | 0.3.0: the fixed-step clock (`OwTick`, capped, holds one step on a stall) and work-unit budgets (`OwBudget`) |
 | `ow_frame.h` | the frame clock: whole milliseconds for each frame that add up to the real time, and the hold on the frame rate |
+| `ow_limits.h` | 0.3.1: one list of limits with a number for each machine (DSi, in between, PC): constants in a one-machine build, picked as it runs on a PC. Include it from your own list; it is not in `ow.h` |
 | `ow_pad.h`, `ow_pad.c` | 0.3.0: a controller as numbers: button bits with trigger and stick hysteresis, action maps, stick curve, look carry |
 | `ow_kv.h`, `ow_kv.c` | 0.3.0: `key=value` settings files: range-checked getters, unknown keys kept, power-cut-safe save |
 | `ow_font.h`, `ow_canvas.h`, `ow_canvas.c` | 0.3.0: a 6x10 font and drawing on a 15-bit pixel buffer (fills, outlines, text, shadow, clipping) |
@@ -23,7 +24,7 @@ Pure C99, integer only, no OS or GPU headers beyond `stdio.h`, so every machine 
 | `ow_synth.h`, `ow_synth.c` | 0.3.0: sound made in code: noise, waves, filters, knocks, hisses, bubbles, voices, plucks, clangs |
 | `ow_mix.h`, `ow_mix.c` | 0.3.0: the mixer: voices with pitch and volume, distance fade, ambience, music with fades, a limiter |
 | `ow_song.h`, `ow_song.c` | 0.3.0: songs written in code, played from a game's table (only our own music, never anyone else's) |
-| `ow.h` | includes all of the above except `ow_fxmath.h`, `ow_font.h` and `ow_frame.h` |
+| `ow.h` | includes all of the above except `ow_fxmath.h`, `ow_font.h`, `ow_frame.h` and `ow_limits.h` |
 | `plat/ow_win.h`, `plat/ow_win.c` | Windows layer: one Win32 window with an OpenGL 1.1 context, key and mouse state (0.3.0: Alt, F10 and the middle button too, so they can be bound), mouse-look, F11 full screen, dropped files, frame timing |
 | `plat/ow_win_pad.h`, `plat/ow_win_pad.c` | 0.3.0: an XInput controller, its DLL loaded at run time, and rumble |
 | `plat/ow_win_audio.h`, `plat/ow_win_audio.c` | 0.3.0: sound out through `waveOut` (link `-lwinmm`), topped up each frame, no thread |

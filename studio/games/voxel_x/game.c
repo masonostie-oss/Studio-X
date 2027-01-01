@@ -17,6 +17,15 @@
 #include "core/sim_int.h"
 #include "sx_int.h"
 
+/* 2.0.1 keeps each player in a record of their own, and its limits in a list; before it there was one player, in the Sim */
+#ifdef PEOPLE_MAX
+#define YOU(s)  (&(s)->who[0])
+#define CREATURE_MAX ow_most_creatures
+#define VEHICLE_MAX  ow_most_vehicles
+#else
+#define YOU(s)  (s)
+#endif
+
 /* plat/ds/main.c is built with app_scene renamed to this, so the world it draws can be read without asking twice */
 static World *world;
 static int in_game;
@@ -115,9 +124,9 @@ static int ground(int32_t x, int32_t z)
 }
 static void stand(Sim *s, fx32 x, fx32 y, fx32 z)
 {
-    s->pl.x = x; s->pl.y = y; s->pl.z = z;
-    s->pl.vx = s->pl.vy = s->pl.vz = 0;
-    s->fall_top = y;
+    YOU(s)->pl.x = x; YOU(s)->pl.y = y; YOU(s)->pl.z = z;
+    YOU(s)->pl.vx = YOU(s)->pl.vy = YOU(s)->pl.vz = 0;
+    YOU(s)->fall_top = y;
 }
 
 /* from the title into any world, with the buttons, in a fixed shuffle, so a new menu layout doesn't matter; then the
@@ -159,12 +168,12 @@ static int enter(int frame, SxInput *in)
         world->gen = (uint16_t)gen;
         sim_init(app_sim(), 1);
         app_sim()->time = 6000;
-        app_sim()->pl.flying = 1;
+        YOU(app_sim())->pl.flying = 1;
         stand(app_sim(), FXI(8), FXI(100), FXI(8));
     }
     if (ready == 190 && ground(8, 8) > 0) {              /* down onto the land, to play from there */
-        app_sim()->pl.flying = 0;
-        app_sim()->pl.pitch = 0;
+        YOU(app_sim())->pl.flying = 0;
+        YOU(app_sim())->pl.pitch = 0;
         stand(app_sim(), FXI(8) + 2048, FXI(ground(8, 8) + 1), FXI(8) + 2048);
     }
     return ready < 200;
@@ -188,21 +197,21 @@ static int scene(int i, int frame, SxInput *in)
         memset(s->drop, 0, sizeof(s->drop));
         s->time = 6000;
         s->raining = s->thundering = 0;
-        s->pl.flying = 1;
-        s->pl.pitch = 0;
+        YOU(s)->pl.flying = 1;
+        YOU(s)->pl.pitch = 0;
         stand(s, FXI(cx) + 2048, FXI(100), FXI(cz) + 2048);
     }
     if (!down) {                                          /* wait in the air for the land, then come down onto it */
         int g = ground(cx, cz);
         if (frame > 1500) return 0;
-        if (g < 0 || world_missing(world)) { stand(s, FXI(cx) + 2048, FXI(100), FXI(cz) + 2048); s->pl.flying = 1; return 1; }
+        if (g < 0 || world_missing(world)) { stand(s, FXI(cx) + 2048, FXI(100), FXI(cz) + 2048); YOU(s)->pl.flying = 1; return 1; }
         if (i == NETHER) {                                /* a gap in the rock, from the middle up */
             for (g = 40; g < 110 && (world_get(world, cx, g, cz) != B_AIR || world_get(world, cx, g + 1, cz) != B_AIR
                                      || world_get(world, cx, g + 2, cz) != B_AIR); g++) ;
             g--;
         }
         down = frame + 1;
-        s->pl.flying = i == HIGH || i == NETHER;
+        YOU(s)->pl.flying = i == HIGH || i == NETHER;
         stand(s, FXI(cx) + 2048, FXI(g + (i == HIGH ? 22 : 1)), FXI(cz) + 2048);
         if (i == CROWD) for (k = 0; k < CREATURE_MAX; k++) {
             static const uint8_t KIND[8] = { MOB_PIG, MOB_COW, MOB_SHEEP, MOB_CHICKEN, MOB_WOLF, MOB_SPIDER, MOB_COW, MOB_SHEEP };
@@ -230,20 +239,20 @@ static int scene(int i, int frame, SxInput *in)
     }
     k = frame - down;
     if (k >= len) return 0;
-    s->health = HEALTH_MAX;
+    YOU(s)->health = HEALTH_MAX;
     switch (i) {
-    case CROWD: s->pl.yaw = (uint16_t)fx_sin((uint16_t)(k * 256)); break;    /* a little to each side; they are toward +z */
-    case BOOM: s->pl.yaw = 0; break;
+    case CROWD: YOU(s)->pl.yaw = (uint16_t)fx_sin((uint16_t)(k * 256)); break;    /* a little to each side; they are toward +z */
+    case BOOM: YOU(s)->pl.yaw = 0; break;
     case SPRINT:
-        s->pl.yaw = (uint16_t)(k / 300 * 8192);
+        YOU(s)->pl.yaw = (uint16_t)(k / 300 * 8192);
         in->keys = SX_UP | (k % 40 < 3 ? SX_A : 0) | (k == 5 ? SX_SELECT : 0);
         break;
-    default: s->pl.yaw = (uint16_t)(k * 65536 / len); break;
+    default: YOU(s)->pl.yaw = (uint16_t)(k * 65536 / len); break;
     }
     if (i == HIGH || i == NETHER) {
-        s->pl.vx = s->pl.vy = s->pl.vz = 0;
-        s->pl.flying = 1;
-        s->pl.pitch = i == HIGH ? -4000 : 0;
+        YOU(s)->pl.vx = YOU(s)->pl.vy = YOU(s)->pl.vz = 0;
+        YOU(s)->pl.flying = 1;
+        YOU(s)->pl.pitch = i == HIGH ? -4000 : 0;
     }
     return 2;
 }
@@ -318,10 +327,10 @@ uint32_t sx_voxel_step(World *w, Sim *s, const SimIn *in)
         if (!q) { s->snd_n = 0; return 0; }              /* nothing to play: the world waits, and last tick's sounds are over */
         get_step(q, &again);
     }
-    s->open = (uint8_t)open_now;
+    YOU(s)->open = (uint8_t)open_now;
     ev = sim_step(w, s, &again);
-    open_now = s->open;
-    s->open = OPEN_NONE;                                 /* or the game would show its chest screen, and stop */
+    open_now = YOU(s)->open;
+    YOU(s)->open = OPEN_NONE;                                 /* or the game would show its chest screen, and stop */
     stalled = !!(ev & SIM_EV_STALL);
     if (!stalled) sx_took(NULL, 0);
     return ev & ~(OPENS | (uint32_t)SIM_EV_DIED);        /* 2.0: nor its death screen: the steps go on from where the player woke */
@@ -342,13 +351,13 @@ static int run(const uint8_t *step)
     SimIn in;
     uint32_t ev;
     get_step(step, &in);
-    world_set_center(world, floor_shift(fx_floor(s->pl.x), 4), floor_shift(fx_floor(s->pl.z), 4));
-    eye_at(s->pl.y);
+    world_set_center(world, floor_shift(fx_floor(YOU(s)->pl.x), 4), floor_shift(fx_floor(YOU(s)->pl.z), 4));
+    eye_at(YOU(s)->pl.y);
     while (world_stream(world, 1)) ;
-    s->open = (uint8_t)open_now;
+    YOU(s)->open = (uint8_t)open_now;
     ev = sim_step(world, s, &in);
-    open_now = s->open;
-    s->open = OPEN_NONE;
+    open_now = YOU(s)->open;
+    YOU(s)->open = OPEN_NONE;
     if (ev & SIM_EV_STALL) return 0;
     sx_took(NULL, 0);
     return 1;
@@ -365,12 +374,12 @@ static void look(int32_t v[SX_FACTS])
     static uint32_t sum[STATE_MAX];
     const Sim *s = app_sim();
     uint32_t h = 1;
-    int32_t cx = fx_floor(s->pl.x) & ~15, cz = fx_floor(s->pl.z) & ~15;
+    int32_t cx = fx_floor(YOU(s)->pl.x) & ~15, cz = fx_floor(YOU(s)->pl.z) & ~15;
     int i, x, y, z, low;
-    v[F_X] = s->pl.x; v[F_Y] = s->pl.y; v[F_Z] = s->pl.z;
-    v[F_HEALTH] = s->health; v[F_HUNGER] = s->food;
+    v[F_X] = YOU(s)->pl.x; v[F_Y] = YOU(s)->pl.y; v[F_Z] = YOU(s)->pl.z;
+    v[F_HEALTH] = YOU(s)->health; v[F_HUNGER] = YOU(s)->food;
     for (i = 0; i < INV_N + ARMOR_N; i++) {
-        const Slot *k = i < INV_N ? &s->inv.s[i] : &s->armor[i - INV_N];
+        const Slot *k = i < INV_N ? &YOU(s)->inv.s[i] : &YOU(s)->armor[i - INV_N];
         h = h * 31 + (k->count ? name_sum((uint32_t)i, item_id_name(k->item)) + k->count + k->used * 256u : 0);
         v[F_ITEMS] += k->count;
     }
@@ -385,7 +394,7 @@ static void look(int32_t v[SX_FACTS])
     if (!sum[1]) for (i = 1; i < STATE_MAX && BLOCKS[i].id_name; i++) sum[i] = name_sum(name_sum(2166136261u, BLOCKS[i].id_name), BLOCKS[i].props) | 1;
     low = 0;
 #ifdef DEEP_NEAR
-    low = (DEEP_LOW(fx_floor(s->pl.y)) + 1) * 16;         /* deeper ground is made when you come near, sooner or later: not a difference */
+    low = (DEEP_LOW(fx_floor(YOU(s)->pl.y)) + 1) * 16;         /* deeper ground is made when you come near, sooner or later: not a difference */
     if (low < 0) low = 0;
 #endif
     for (h = 1, z = -16; z < 32; z++) for (x = -16; x < 32; x++) {
@@ -400,13 +409,13 @@ static void look(int32_t v[SX_FACTS])
 static void eye(int32_t v[2], int set)
 {
     Sim *s = app_sim();
-    if (set) { s->pl.yaw = (uint16_t)v[0]; s->pl.pitch = (int16_t)v[1]; }
-    else { v[0] = s->pl.yaw; v[1] = s->pl.pitch; }
+    if (set) { YOU(s)->pl.yaw = (uint16_t)v[0]; YOU(s)->pl.pitch = (int16_t)v[1]; }
+    else { v[0] = YOU(s)->pl.yaw; v[1] = YOU(s)->pl.pitch; }
 }
 static int busy(void)
 {
     const Sim *s = app_sim();
-    return s->digging || s->open != OPEN_NONE || s->portal || s->port_build || s->bolt;
+    return YOU(s)->digging || YOU(s)->open != OPEN_NONE || YOU(s)->portal || YOU(s)->port_build || s->bolt;
 }
 static const char *save_now(uint8_t x[SX_EXTRA])
 {
@@ -416,10 +425,10 @@ static const char *save_now(uint8_t x[SX_EXTRA])
     if (app_save->unsafe || !app_save->has_player || app_save->dir[0] == 0) return NULL;
     memset(x, 0, SX_EXTRA);                              /* what the save leaves out because nobody would miss it */
     x[0] = 1;
-    x[1] = s->pl.flying; x[2] = s->pl.on_ground; x[3] = s->pl.in_water;
+    x[1] = YOU(s)->pl.flying; x[2] = YOU(s)->pl.on_ground; x[3] = YOU(s)->pl.in_water;
     ow_w32(x + 4, s->ticks);
-    ow_w32(x + 8, (uint32_t)s->pl.vx); ow_w32(x + 12, (uint32_t)s->pl.vy); ow_w32(x + 16, (uint32_t)s->pl.vz);
-    x[20] = (uint8_t)s->break_wait; x[21] = (uint8_t)s->place_wait;
+    ow_w32(x + 8, (uint32_t)YOU(s)->pl.vx); ow_w32(x + 12, (uint32_t)YOU(s)->pl.vy); ow_w32(x + 16, (uint32_t)YOU(s)->pl.vz);
+    x[20] = (uint8_t)YOU(s)->break_wait; x[21] = (uint8_t)YOU(s)->place_wait;
     return app_save->dir;
 }
 static void carry_on(const Save *from, const uint8_t x[SX_EXTRA])
@@ -430,13 +439,13 @@ static void carry_on(const Save *from, const uint8_t x[SX_EXTRA])
 #if DATA_VERSION >= 20
     s->limited = from->meta.limited;                     /* as the app sets it when it opens a world */
 #endif
-    s->open = OPEN_NONE;
+    YOU(s)->open = OPEN_NONE;
     open_now = OPEN_NONE;
     if (x[0] != 1) return;
-    s->pl.flying = x[1]; s->pl.on_ground = x[2]; s->pl.in_water = x[3];
+    YOU(s)->pl.flying = x[1]; YOU(s)->pl.on_ground = x[2]; YOU(s)->pl.in_water = x[3];
     s->ticks = ow_r32(x + 4);
-    s->pl.vx = (fx32)ow_r32(x + 8); s->pl.vy = (fx32)ow_r32(x + 12); s->pl.vz = (fx32)ow_r32(x + 16);
-    s->break_wait = (int8_t)x[20]; s->place_wait = (int8_t)x[21];
+    YOU(s)->pl.vx = (fx32)ow_r32(x + 8); YOU(s)->pl.vy = (fx32)ow_r32(x + 12); YOU(s)->pl.vz = (fx32)ow_r32(x + 16);
+    YOU(s)->break_wait = (int8_t)x[20]; YOU(s)->place_wait = (int8_t)x[21];
 }
 /* what a save leaves out and only the player's own game has: how far this cart ride has come, the last lightning, the notes in
  * the air. It goes on, so recording never shows */
@@ -444,13 +453,13 @@ static void keep_own(Sim *s, const Sim *was)
 {
     memcpy(s->note_fx, was->note_fx, sizeof(s->note_fx)); s->note_n = was->note_n;
     memcpy(s->snd, was->snd, sizeof(s->snd)); s->snd_n = was->snd_n;
-    memcpy(s->ach, was->ach, sizeof(s->ach)); s->ach_n = was->ach_n;
+    memcpy(YOU(s)->ach, YOU(was)->ach, sizeof(YOU(s)->ach)); YOU(s)->ach_n = YOU(was)->ach_n;
     memcpy(s->rs_burn, was->rs_burn, sizeof(s->rs_burn)); s->rs_burn_n = was->rs_burn_n;
-    s->snd_walk = was->snd_walk;
-    s->ach_cart = was->ach_cart; s->ach_pig = was->ach_pig; s->ach_pig_top = was->ach_pig_top;
-    s->ach_cart_x = was->ach_cart_x; s->ach_cart_z = was->ach_cart_z;
+    YOU(s)->snd_walk = YOU(was)->snd_walk;
+    YOU(s)->ach_cart = YOU(was)->ach_cart; YOU(s)->ach_pig = YOU(was)->ach_pig; YOU(s)->ach_pig_top = YOU(was)->ach_pig_top;
+    YOU(s)->ach_cart_x = YOU(was)->ach_cart_x; YOU(s)->ach_cart_z = YOU(was)->ach_cart_z;
     s->bolt = was->bolt; s->bolt_x = was->bolt_x; s->bolt_y = was->bolt_y; s->bolt_z = was->bolt_z;
-    s->sprinting = was->sprinting;
+    YOU(s)->sprinting = YOU(was)->sprinting;
 }
 static int start_from(const char *dir, const uint8_t x[SX_EXTRA], int how)
 {
@@ -469,8 +478,8 @@ static int start_from(const char *dir, const uint8_t x[SX_EXTRA], int how)
     world_reset(world, app_save->meta.seed, app_save);
     world->checkpoint = app_leaving;
     carry_on(app_save, x);
-    world_set_center(world, floor_shift(fx_floor(app_sim()->pl.x), 4), floor_shift(fx_floor(app_sim()->pl.z), 4));
-    eye_at(app_sim()->pl.y);
+    world_set_center(world, floor_shift(fx_floor(YOU(app_sim())->pl.x), 4), floor_shift(fx_floor(YOU(app_sim())->pl.z), 4));
+    eye_at(YOU(app_sim())->pl.y);
     while (world_stream(world, 1)) ;
     return 1;
 }
@@ -576,8 +585,8 @@ static void give_kit(Sim *s, const char *t)
         const ItemInfo *q = id < 0 ? NULL : item_info((item_t)id);
         t += used;
         if (!q) continue;                                /* not in this version */
-        if (q->tool == TOOL_ARMOR && q->tier < ARMOR_N) { s->armor[q->tier].item = (item_t)id; s->armor[q->tier].count = 1; continue; }
-        if (at < INV_N) { s->inv.s[at].item = (item_t)id; s->inv.s[at].count = (uint8_t)(n > q->stack ? q->stack : n); at++; }
+        if (q->tool == TOOL_ARMOR && q->tier < ARMOR_N) { YOU(s)->armor[q->tier].item = (item_t)id; YOU(s)->armor[q->tier].count = 1; continue; }
+        if (at < INV_N) { YOU(s)->inv.s[at].item = (item_t)id; YOU(s)->inv.s[at].count = (uint8_t)(n > q->stack ? q->stack : n); at++; }
     }
 }
 static int kind_of(int pick, int i)
@@ -642,7 +651,7 @@ static int place(const int *pick, int frame, SxInput *in)
         world_reset(world, m.seed, app_save);
         world->checkpoint = app_leaving;
         sim_init(s, m.creative);
-        s->pl.flying = 1;
+        YOU(s)->pl.flying = 1;
         stand(s, FXI(x) + 2048, FXI(110), FXI(z) + 2048);
         s->spawn_x = x; s->spawn_y = 100; s->spawn_z = z;
         open_now = OPEN_NONE;
@@ -676,9 +685,9 @@ static int place(const int *pick, int frame, SxInput *in)
             return 1;
         }
         x = bx; z = bz; y = best;
-        s->pl.flying = 0;
+        YOU(s)->pl.flying = 0;
         stand(s, FXI(x) + 2048, FXI(y), FXI(z) + 2048);
-        s->pl.yaw = 0; s->pl.pitch = 0;
+        YOU(s)->pl.yaw = 0; YOU(s)->pl.pitch = 0;
         s->spawn_x = x; s->spawn_y = y; s->spawn_z = z;
         s->time = TIME_AT[pick[C_TIME]];
         weather_set(world, s, pick[C_WEATHER] > 0, pick[C_WEATHER] > 1);
@@ -687,12 +696,12 @@ static int place(const int *pick, int frame, SxInput *in)
         memset(s->mob, 0, sizeof(s->mob));
         put_mobs(s, pick[C_MOB], pick[C_COUNT], x, y, z, under);
         if (pick[C_PLACE] == P_AIR) {
-            s->pl.flying = s->creative;
+            YOU(s)->pl.flying = s->creative;
             stand(s, FXI(x) + 2048, FXI(y + 40 < WORLD_H - 3 ? y + 40 : WORLD_H - 3), FXI(z) + 2048);
-            s->pl.pitch = -5000;
+            YOU(s)->pl.pitch = -5000;
         }
         world_set_center(world, floor_shift(x, 4), floor_shift(z, 4));
-        eye_at(s->pl.y);                                  /* where you stand now, so the ground under you is made */
+        eye_at(YOU(s)->pl.y);                                  /* where you stand now, so the ground under you is made */
         while (world_stream(world, 1)) ;
         stage = 2;
         since = frame;
@@ -704,7 +713,7 @@ static int place(const int *pick, int frame, SxInput *in)
 static int place_right(const int *pick, char *why, int n)
 {
     const Sim *s = app_sim();
-    int32_t x = fx_floor(s->pl.x), z = fx_floor(s->pl.z), t = (int32_t)(s->time % DAY_TICKS) - TIME_AT[pick[C_TIME]];
+    int32_t x = fx_floor(YOU(s)->pl.x), z = fx_floor(YOU(s)->pl.z), t = (int32_t)(s->time % DAY_TICKS) - TIME_AT[pick[C_TIME]];
     int i, k, biome = PLACE_BIOME[pick[C_PLACE]];
     const char *bad = NULL;
     if (!in_game || world->save != app_save || !app_save->has_player) bad = "it is not in the world";
@@ -713,8 +722,8 @@ static int place_right(const int *pick, char *why, int n)
     else if (s->creative != (pick[C_MODE] == 1)) bad = "the mode is wrong";
     else if (IN_NETHER(x) != (pick[C_PLACE] == P_ASH)) bad = "the place is wrong";
     else if (biome >= 0 && pick[C_PLACE] < P_AIR && gen_biome_at(world->seed, world->gen, asked[0], asked[1]) != biome) bad = "the place is wrong";
-    else if (pick[C_PLACE] == P_CAVE && world_light(world, x, fx_floor(s->pl.y) + 1, z) >> 4) bad = "it is not under ground";
-    else if (pick[C_KIT] && !s->inv.s[0].count) bad = "you carry nothing";
+    else if (pick[C_PLACE] == P_CAVE && world_light(world, x, fx_floor(YOU(s)->pl.y) + 1, z) >> 4) bad = "it is not under ground";
+    else if (pick[C_KIT] && !YOU(s)->inv.s[0].count) bad = "you carry nothing";
     else if (mobs_put < (pick[C_MOB] ? COUNT_IS[pick[C_COUNT]] : 0)) {
         for (i = k = 0; i < MOB_MAX; i++) k += s->mob[i].health > 0;
         snprintf(why, (size_t)n, "only %d of %d creatures fit there", mobs_put, COUNT_IS[pick[C_COUNT]]);
@@ -844,12 +853,12 @@ static int show(int i, int pose, int32_t turn, int32_t away, int frame, SxInput 
         }
     }
     mid = c.tall / 2;
-    s->pl.flying = 1;
-    s->pl.vx = s->pl.vy = s->pl.vz = 0;
-    s->pl.x = cx; s->pl.z = cz - away;
-    s->pl.y = FXI(LAWN) + mid + away / 12 - EYE_H;
-    s->pl.yaw = 0;
-    s->pl.pitch = -860;                                   /* down a twelfth */
+    YOU(s)->pl.flying = 1;
+    YOU(s)->pl.vx = YOU(s)->pl.vy = YOU(s)->pl.vz = 0;
+    YOU(s)->pl.x = cx; YOU(s)->pl.z = cz - away;
+    YOU(s)->pl.y = FXI(LAWN) + mid + away / 12 - EYE_H;
+    YOU(s)->pl.yaw = 0;
+    YOU(s)->pl.pitch = -860;                                   /* down a twelfth */
     return 0;
 }
 
@@ -1079,15 +1088,15 @@ static int world_open(const char *path, SxWorld *w)
     snprintf(w->line[n++], sizeof(w->line[0]), "Seed %llu", (unsigned long long)save->meta.seed);
     if (save->has_player) {
         snprintf(w->line[n++], sizeof(w->line[0]), "Day %u", (unsigned)(s->time / DAY_TICKS + 1));
-        snprintf(w->line[n++], sizeof(w->line[0]), "You're at %d, %d, %d", (int)fx_floor(s->pl.x), (int)fx_floor(s->pl.y), (int)fx_floor(s->pl.z));
+        snprintf(w->line[n++], sizeof(w->line[0]), "You're at %d, %d, %d", (int)fx_floor(YOU(s)->pl.x), (int)fx_floor(YOU(s)->pl.y), (int)fx_floor(YOU(s)->pl.z));
     } else snprintf(w->line[n++], sizeof(w->line[0]), "Not played yet");
     snprintf(w->line[n++], sizeof(w->line[0]), "%d saved region%s", save->nlv, save->nlv == 1 ? "" : "s");
     if (save->readonly && save->meta.data_version > DATA_VERSION)
         snprintf(w->line[n++], sizeof(w->line[0]), "Made by a newer version of the game");
     if (save->has_player) {
         strcpy(w->place[w->places].name, "You");
-        w->place[w->places].x = fx_floor(s->pl.x);
-        w->place[w->places++].z = fx_floor(s->pl.z);
+        w->place[w->places].x = fx_floor(YOU(s)->pl.x);
+        w->place[w->places++].z = fx_floor(YOU(s)->pl.z);
         strcpy(w->place[w->places].name, "Start");
         w->place[w->places].x = s->spawn_x;
         w->place[w->places++].z = s->spawn_z;

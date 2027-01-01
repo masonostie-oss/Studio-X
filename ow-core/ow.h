@@ -2,7 +2,7 @@
  * no OS or GPU headers beyond stdio. SPDX-License-Identifier: MIT */
 #ifndef OW_H
 #define OW_H
-#define OW_CORE_VERSION "0.3.0"
+#define OW_CORE_VERSION "0.3.1"
 #include "ow_fx.h"
 #include "ow_bytes.h"
 #include "ow_crc.h"
