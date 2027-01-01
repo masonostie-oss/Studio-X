@@ -143,7 +143,7 @@ int numbers_write(const Numbers *n, const char *path, const char *date)
     int i = 0, t, r, c, ok;
     if (!f) return 0;
     fprintf(f, HEAD "\r\nGame: %s\r\nVersion: %s\r\nDate: %s\r\nChanged: %d\r\n\r\n", n->g->info->name, n->g->info->version, date, n->changed);
-    fprintf(f, "To put these into the game, send this file in our chat. To use them again, drop it on\r\nStudio-X's window.\r\n\r\n");
+    fprintf(f, "To put these into the game, send this file in our chat. To use them again, drop it on\r\nStudio X's window.\r\n\r\n");
     while (numbers_next(n, &i, &t, &r, &c)) {
         numbers_key(n, t, r, c, key);
         numbers_line(n, t, r, c, b, sizeof(b));

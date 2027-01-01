@@ -1,15 +1,17 @@
-# Studio-X
+# Studio X
 
-Home of the Ostie Works X line's shared pieces.
+**The engine the Ostie Works X games are made with, and the workshop they are made in.** One name for both: a game made with
+it can say "Made with Studio X". (This repo, the app's file and some code are still spelled Studio-X.)
 
-- `ow-core/`: the shared engine core (fixed-point maths, CRC-32, save logs, replays, and the Windows and DSi
+- `ow-core/`: the engine's core (fixed-point maths, CRC-32, save logs, replays, and the Windows and DSi
   layers). This is the main copy; each game keeps a pinned copy. See `ow-core/README.md`.
-- `studio/`: Studio-X.exe, a Windows app that plays the games' DSi versions with both screens in one window and shows how
+- `studio/`: the workshop, Studio-X.exe: a Windows app that plays the games' DSi versions with both screens in one window and shows how
   close they are to the DSi's limits. See "Studio-X.exe" below.
 - `docs/shared-rules.md`: the one page of rules every X-line game follows.
 - `docs/ow-categories/`: the original design pack (9 docs). Where it disagrees with the shared rules, the rules win.
 
-GitHub checks ow-core on every push (Actions tab, "ow-core").
+GitHub checks ow-core on every push (Actions tab, "ow-core"). Every push to Voxel X also plays its heavy scenes here, see
+"A game's own checks" below.
 
 Studio-X.exe opens Voxel X 2.0, its older versions 1.1 and 1.0, and Ironfall (Unit-X).
 
@@ -65,7 +67,7 @@ notice (`SxFact`), once a second, never a checksum of the game's insides. While 
 kept for the bug button, which saves the game every half minute.
 
 **Numbers, inside:** a game that keeps its numbers in one list (Voxel X's `core/numbers.h`) has them as constants. Only the
-copy built for Studio-X makes them variables, so nothing ships in the game. The game's `game.c` gives them out as `SxTable`s:
+copy built for Studio X makes them variables, so nothing ships in the game. The game's `game.c` gives them out as `SxTable`s:
 rows, columns, lowest, highest, unit. The app knows what is normal by reading them all when the game opens.
 
 **The PC version, inside:** the game's own `plat/win/main.c`, unchanged, compiled against `studio/pc`: a stand-in window,
@@ -81,6 +83,15 @@ and `test` in place of `windows` for the checks. List a game more than once, fro
 a bug's file (or a replay's folder) on every version there and says what differs, and with `VERSION changes.txt` after it, what a saved list of numbers does to it; `... scenes` checks every ready scene.
 `studio/build/test_numbers studio/build/host list` prints every number there is. `studio/build/test_pair studio/build/host` plays every ready
 scene on DSi and PC side by side and prints what each creature costs.
+
+**A game's own checks:** `studio/tools/heavy.sh voxel_x /path/to/Voxel-X origin/main` plays the game's heavy scenes on the
+stand-in DSi without a window and compares them with the version named last. It fails when a scene passes one of the DSi's
+limits (memory, textures, vertices, polygons, the time the 3D engine needs, the game's own meters), drops shapes, stops or
+crashes, and says which limit and which scene. Coming within 15% of a limit, growing by 5 points of one, or 10% more time in
+the game's code is only a note. Voxel X's GitHub checks run it on every push, in the job "heavy scenes", with the table on the
+run's page. It takes the branch of this repo with the same name as the game's branch if there is one, and `main` if not: when a
+game change needs a change here, give both branches one name and merge this one first. The numbers are counts, not a real
+DSi's speed: the speed test on a DSi still decides.
 
 **Add a game:** a folder in `studio/games` with a `game.mk` (which files its DSi version is made of) and a `game.c` that
 fills in an `SxGameInfo`: its name, and as much as it has of its own meters, pictures, heavy scenes, saved worlds, replays,

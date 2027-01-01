@@ -64,7 +64,7 @@ static const SxGame *open_slot(int i, int slot, const char **why)
     if (!file) { snprintf(text, sizeof(text), "The PC version of %.24s %.12s isn't here.", host.g[i].name, host.g[i].version); return NULL; }
     if (slot) {
         snprintf(copy, sizeof(copy), "%s\\game.dll", TMP[slot]);
-        if (!fs_scratch(TMP[slot]) || !CopyFileA(file, copy, FALSE)) { snprintf(text, sizeof(text), "Could not write to the folder Studio-X is in."); return NULL; }
+        if (!fs_scratch(TMP[slot]) || !CopyFileA(file, copy, FALSE)) { snprintf(text, sizeof(text), "Could not write to the folder Studio X is in."); return NULL; }
         file = copy;
     }
     lib[slot] = LoadLibraryA(file);
@@ -338,7 +338,7 @@ static int self_check(void)
             if (f) { fprintf(f, "%s %s: a replay of %d s in %d pieces, %d s each\n", host.g[k].name, host.g[k].version, st.tape.r.seconds, st.tape.r.pieces, st.tape.gap); fclose(f); }
             return 12;
         }
-        if (!bug_save(&st, "Studio-X's own check") || !bug_unpack(st.last_bug, dir, sizeof(dir))) return 13;
+        if (!bug_save(&st, "Studio X's own check") || !bug_unpack(st.last_bug, dir, sizeof(dir))) return 13;
         for (round = 0; round < 2; round++) {
             const char *why;
             const SxGame *g = open_slot(k, 1, &why);
@@ -380,13 +380,13 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int how)
     _mkdir("captures");
     QueryPerformanceFrequency(&freq);
     if (around_registers > REGISTERS || around_registers + sizeof(around_registers) < REGISTERS + SX_IO_BYTES) {
-        MessageBoxA(NULL, "Studio-X was not loaded where it was built to be, so it can't run games.", "Studio-X", MB_ICONERROR);
+        MessageBoxA(NULL, "Studio X was not loaded where it was built to be, so it can't run games.", "Studio X", MB_ICONERROR);
         return 1;
     }
     SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0);
     while (z < 4 && STUDIO_W * (z + 1) <= work.right - work.left && STUDIO_H * (z + 1) + 48 <= work.bottom - work.top) z++;
-    if (!ow_win_open(&win, inst, "Studio-X", STUDIO_W * z, STUDIO_H * z, 1)) {
-        MessageBoxA(NULL, "Could not open a window with OpenGL.", "Studio-X", MB_ICONERROR);
+    if (!ow_win_open(&win, inst, "Studio X", STUDIO_W * z, STUDIO_H * z, 1)) {
+        MessageBoxA(NULL, "Could not open a window with OpenGL.", "Studio X", MB_ICONERROR);
         return 1;
     }
     ow_win_show(&win, how);

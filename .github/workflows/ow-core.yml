@@ -50,7 +50,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: compile ow-core and plat/ow_nds*.c (BlocksDS in Docker)
         run: |
-          docker run --rm -v "$PWD:/work" -w /work skylyrac/blocksds:slim-latest sh -c '
+          docker run --rm -v "$PWD:/work" -w /work skylyrac/blocksds:slim-v2.0.2 sh -c '
             set -e
             B=/opt/wonderful/thirdparty/blocksds/core
             TC=/opt/wonderful/toolchain/gcc-arm-none-eabi/bin/arm-none-eabi-

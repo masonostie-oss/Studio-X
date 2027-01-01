@@ -93,7 +93,7 @@ static void tap(int x, int y)
     in.ptr_moved = 0;
 }
 static void __attribute__((unused)) wake(void) { studio_wake(&st, &cv); }
-static void shot(const char *name)
+static void __attribute__((unused)) shot(const char *name)
 {
     char path[512];
     FILE *f;
@@ -121,7 +121,7 @@ static uint32_t __attribute__((unused)) folder_sum(const char *dir)
 }
 
 /* to a tab, by pressing on it as a player would */
-static void go(int tab)
+static void __attribute__((unused)) go(int tab)
 {
     static const int X[TAB_COUNT] = { 32, 78, 130, 192, 258, 320, 376, 448, 529, 599, 656 };
     if (st.tab != tab) tap(X[tab], 8);

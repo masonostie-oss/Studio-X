@@ -70,7 +70,7 @@ static void what(Studio *s, const char *note, const char *date, int secs, int wo
         add(b, n, l);
     }
     if (t->lost) { snprintf(l, sizeof(l), "  %d polygons left out of the picture\r\n", t->lost); add(b, n, l); }
-    add(b, n, "\r\nTo see it again: drop this .zip on Studio-X's window, then Watch it. Without a window:\r\n"
+    add(b, n, "\r\nTo see it again: drop this .zip on Studio X's window, then Watch it. Without a window:\r\n"
               "  test_play <folder of game libraries> replay <this .zip> [version]\r\n");
 }
 

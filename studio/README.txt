@@ -1,4 +1,4 @@
-STUDIO-X
+STUDIO X
 
 A workshop for the X games. It runs their DSi versions on your PC, shows both
 screens in one window, and shows how close each game is to the DSi's limits.
@@ -111,7 +111,7 @@ YOUR WORLDS
   The Worlds tab only reads. You can also drop a world's folder on the window, from
   an SD card or from the PC game.
   Scenes, checks, the stress test and the before and after use their own cards (the
-  sxtmp folders and sxlast, gone when you close Studio-X), never your worlds.
+  sxtmp folders and sxlast, gone when you close Studio X), never your worlds.
 
 THE BARS
   Green is fine, amber is 85% of the limit, red is 97% or more. The white tick is

@@ -294,7 +294,7 @@ int replay_drop(Studio *s, const char *path)
         got = fs_copy_tree(path, dir, 0xFFFFFFFFu) && replay_read(&r, dir) ? 1 : -1;
         if (got < 0) fs_remove_tree(dir);                 /* only just made here */
     }
-    if (got < 0) { studio_say(s, "There is no replay in that that Studio-X can read."); return 1; }
+    if (got < 0) { studio_say(s, "There is no replay in that that Studio X can read."); return 1; }
     replay_read(&r, dir);
     if (strcmp(r.game, s->game->info->name)) {
         for (i = 0; i < s->host->n && strcmp(s->host->g[i].name, r.game); i++) ;

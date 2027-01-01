@@ -1,6 +1,6 @@
 # ow-core 0.3.1
 
-The shared engine core of the Ostie Works X line, used by Voxel-X and Unit-X, and next by Civil-Cities-X.
+The core of Studio X, the engine of the Ostie Works X line. `ow-core` is its folder and code name. Used by Voxel-X and Unit-X, and next by Civil-Cities-X.
 Pure C99, integer only, no OS or GPU headers beyond `stdio.h`, so every machine computes the same numbers.
 
 | File | What it holds |

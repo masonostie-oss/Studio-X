@@ -151,7 +151,7 @@ void textures_tab(Studio *s, const StudioInput *in, OwCanvas *c)
     st_text(c, x + 4, y + 13, b, INK);
     y += 34;
     ow_fill(c, x + 4, y - 5, w - 8, 1, LINE);
-    st_text(c, x + 4, y, "\"Try 16 colours\" is Studio-X's own quick", DIM);
+    st_text(c, x + 4, y, "\"Try 16 colours\" is Studio X's own quick", DIM);
     st_text(c, x + 4, y + 11, "conversion, to see which pictures suffer.", DIM);
     st_text(c, x + 4, y + 22, "The game's own version may look better.", DIM);
 }

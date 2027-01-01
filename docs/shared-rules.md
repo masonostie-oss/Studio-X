@@ -1,4 +1,7 @@
-# Studio-X shared rules
+# Studio X shared rules
+
+Studio X is the engine and the workshop together; ow-core is the folder name of the engine's core. A game can say
+"Made with Studio X".
 
 One page of rules every X-line game follows (Voxel-X, Unit-X, Civil-Cities-X, and later Civil-Auto-X and Spar-X).
 They settle the places where the design pack in `docs/ow-categories/` disagreed with itself or with the code.
@@ -74,6 +77,9 @@ Dec 18, 2026 with ow-core 0.3.0. Checked against the games' code on Dec 31, 2026
   check numbers didn't move. Fix ow-core here, not in a game's copy.
 - A game's `core/` is C99 with no OS, OpenGL or DS headers. Windows and DSi code goes in its front ends, which
   use ow-core's `plat/ow_win.c` and `plat/ow_nds.c` for the window, input, clock and SD folder.
+- **One fixed BlocksDS version everywhere:** `skylyrac/blocksds:slim-v2.0.2`, in every repo's GitHub checks and on any
+  computer that builds. Move it in every repo at the same time, on purpose, never through `slim-latest`.
+- **A game with heavy scenes in Studio X plays them on every push** (`studio/tools/heavy.sh`, as in Voxel-X's `build.yml`).
 - Every repo's GitHub checks run the tests, the float guard and the check numbers, and build the Windows
   `.exe` (MinGW) and the DSi `.nds` (official BlocksDS, DSi mode with 16 MB). A game can call Studio-X's
   `.github/workflows/ow-game.yml` to do all of that the same way.

@@ -69,7 +69,7 @@ jobs:
       - name: make -f Makefile.ds (BlocksDS in Docker)
         shell: bash
         run: |
-          docker run --rm -v "$PWD:/work" -w /work skylyrac/blocksds:slim-latest sh -c '
+          docker run --rm -v "$PWD:/work" -w /work skylyrac/blocksds:slim-v2.0.2 sh -c '
             set -e
             B=/opt/wonderful/thirdparty/blocksds/core
             TC=/opt/wonderful/toolchain/gcc-arm-none-eabi/bin/arm-none-eabi-
