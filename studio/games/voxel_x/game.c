@@ -53,6 +53,9 @@ void sx_voxel_init(const Platform *p)
     snprintf(q.data_dir, sizeof(q.data_dir), "%svoxel-x", sx_card);
     MAKE_DIR(q.data_dir);
     app_init(&q);
+#ifdef GAME_LIMITS
+    sim_machine = OW_DSI;                       /* Voxel X 2.1: a PC keeps more land alive. Side by side with the DSi it plays by the DSi's list */
+#endif
 }
 #endif
 
