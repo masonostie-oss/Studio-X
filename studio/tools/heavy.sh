@@ -9,7 +9,8 @@ set -e
 game=$1 src=$(cd "$2" && pwd) base=$3
 cd "$(dirname "$0")/.."
 B=build/heavy/$game
-rm -rf "$B"; mkdir -p "$B"
+rm -rf "$B" build/host/new build/host/old     # never parts of the last version looked at
+mkdir -p "$B"
 tell() {                                      # kind, text
     echo "$2"
     if [ -n "$GITHUB_ACTIONS" ]; then echo "::$1 title=Heavy scenes::$2"; fi

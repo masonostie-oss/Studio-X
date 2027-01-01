@@ -58,7 +58,21 @@ static const char *col_name(const Run *r, int k) { return k == r->nbar ? "3D eng
 /* the game's real DSi build says what its program takes; here it would be a guess */
 static int skip(const Run *r, int k) { return k < r->nbar && !strcmp(r->bar[k].name, "Program"); }
 
-static void limits(const Run *r)
+/* one of the game's own meters, not the DSi's. A game may fill one on purpose, so full is only red when it wasn't before */
+static int own(const Run *r, int k)
+{
+    static const char *const DSI[] = { "Memory", "Program", "Textures", "Texture palettes", "Vertices", "Polygons" };
+    int i;
+    for (i = 0; k < r->nbar && i < 6; i++) if (!strcmp(r->bar[k].name, DSI[i])) return 0;
+    return k < r->nbar;
+}
+static int was_full(const Run *o, int i, const char *name)
+{
+    int k = o && !o->failed && i < o->nscene ? column(o, name) : -1;
+    return !o || o->failed || (k >= 0 && o->r[i].peak[k] >= o->bar[k].max);
+}
+
+static void limits(const Run *r, const Run *o)
 {
     char t[64], b[200], v[64];
     int i, k;
@@ -72,11 +86,14 @@ static void limits(const Run *r)
             full = k == r->nbar ? q->cycles > SX_FRAME_CYCLES : q->peak[k] >= r->bar[k].max;
             amount(v, sizeof(v), r, i, k);
             snprintf(t, sizeof(t), "%s in \"%s\"", col_name(r, k), r->name[i]);
-            if (full) {
+            if (full && own(r, k)) {
+                snprintf(b, sizeof(b), "%s. Full: the game can't hold more", v);
+                say(!was_full(o, i, r->bar[k].name), t, b);
+            } else if (full) {
                 snprintf(b, sizeof(b), "%s. That is the DSi's limit", v);
                 say(1, t, b);
             } else if (pc >= STUDIO_WARN) {
-                snprintf(b, sizeof(b), "%s (%d%%), close to the DSi's limit", v, pc);
+                snprintf(b, sizeof(b), "%s (%d%%), close to the limit", v, pc);
                 say(0, t, b);
             }
         }
@@ -109,7 +126,7 @@ static void compare(const Run *r, const Run *o)
         if (most < MORE) continue;
         amount(v, sizeof(v), r, at, k);
         amount(w, sizeof(w), o, at, ok);
-        snprintf(t, sizeof(t), "More %s in \"%s\"", col_name(r, k), r->name[at]);
+        snprintf(t, sizeof(t), "%s grew in \"%s\"", col_name(r, k), r->name[at]);
         snprintf(b, sizeof(b), "%s, and it was %s before", v, w);
         say(0, t, b);
     }
@@ -203,7 +220,7 @@ int main(int argc, char **argv)
         snprintf(b, sizeof(b), "the game stopped in \"%s\": %.100s", scene_of(&run_of[0], run_of[0].scene), f ? f : "it never got there");
         say(1, "Heavy scenes", b);
     }
-    limits(&run_of[0]);
+    limits(&run_of[0], two ? &run_of[1] : NULL);
     if (two) compare(&run_of[0], &run_of[1]);
     if (!over) {
         printf("%s\n", notes ? "Within the DSi's limits, with the notes above." : "Within the DSi's limits.");
